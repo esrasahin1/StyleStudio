@@ -1,0 +1,504 @@
+import { StatusBar } from 'expo-status-bar';
+import {
+  Platform,
+  Pressable,
+  StatusBar as RNStatusBar,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import DiscoverScreen from '../screens/DiscoverScreen';
+import MyWardrobeScreen from '../screens/MyWardrobeScreen';
+import OutfitPlannerScreen from '../screens/OutfitPlannerScreen';
+import OutfitStudioScreen from '../screens/OutfitStudioScreen';
+import ProfileScreen from '../screens/ProfileScreen';
+
+const COLORS = {
+  ivory: '#F5F0E8',
+  sand: '#D5C5B2',
+  espresso: '#604638',
+  espressoMuted: 'rgba(96, 70, 56, 0.54)',
+  burgundy: '#792F3D',
+  burgundySoft: 'rgba(121, 47, 61, 0.90)',
+  white: '#FFFFFF',
+  charcoal: '#252525',
+  guestBadgeBg: 'rgba(213, 197, 178, 0.28)',
+  tabPressed: 'rgba(213, 197, 178, 0.24)',
+};
+
+const SERIF_FONT = Platform.select({
+  ios: 'Georgia',
+  android: 'serif',
+  default: 'Georgia, serif',
+});
+
+const TABS = [
+  { key: 'discover', label: 'Discover' },
+  { key: 'wardrobe', label: 'My Wardrobe' },
+  { key: 'studio', label: 'Outfit Studio' },
+  { key: 'planner', label: 'Outfit Planner' },
+  { key: 'profile', label: 'Profile' },
+];
+
+function TabIcon({ name, color }) {
+  if (name === 'discover') {
+    return (
+      <View style={iconStyles.box}>
+        <View style={[iconStyles.compassRing, { borderColor: color }]}>
+          <View style={[iconStyles.compassDiamond, { borderColor: color }]} />
+        </View>
+      </View>
+    );
+  }
+
+  if (name === 'wardrobe') {
+    return (
+      <View style={iconStyles.box}>
+        <View style={[iconStyles.wardrobeFrame, { borderColor: color }]}>
+          <View style={[iconStyles.wardrobeDivider, { backgroundColor: color }]} />
+        </View>
+      </View>
+    );
+  }
+
+  if (name === 'studio') {
+    return (
+      <View style={iconStyles.studioBox}>
+        {/* Primary 4-point sparkle */}
+        <View style={iconStyles.sparkleMain}>
+          <View style={[iconStyles.sparkleMainV, { backgroundColor: color }]} />
+          <View style={[iconStyles.sparkleMainH, { backgroundColor: color }]} />
+          <View style={[iconStyles.sparkleMainCore, { backgroundColor: color }]} />
+        </View>
+
+        {/* Secondary top-right mini sparkle */}
+        <View style={iconStyles.sparkleSmall}>
+          <View style={[iconStyles.sparkleSmallV, { backgroundColor: color }]} />
+          <View style={[iconStyles.sparkleSmallH, { backgroundColor: color }]} />
+        </View>
+
+        {/* Subtle bottom-right glint dot */}
+        <View style={[iconStyles.sparkleDot, { backgroundColor: color }]} />
+      </View>
+    );
+  }
+
+  if (name === 'planner') {
+    return (
+      <View style={iconStyles.box}>
+        <View style={iconStyles.calendarHooks}>
+          <View style={[iconStyles.calendarHook, { backgroundColor: color }]} />
+          <View style={[iconStyles.calendarHook, { backgroundColor: color }]} />
+        </View>
+        <View style={[iconStyles.calendarBody, { borderColor: color }]}>
+          <View style={[iconStyles.calendarBar, { backgroundColor: color }]} />
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={iconStyles.box}>
+      <View style={[iconStyles.profileHead, { borderColor: color }]} />
+      <View style={[iconStyles.profileShoulders, { borderColor: color }]} />
+    </View>
+  );
+}
+
+export default function MainTabShell({
+  activeTab,
+  onSelectTab,
+  isGuest,
+  onNavigateToCreateAccount,
+  onNavigateToSignIn,
+  onReturnToWelcome,
+}) {
+  const { width, height } = useWindowDimensions();
+  const isCompactScreen = width < 360 || height < 720;
+
+  const topInset =
+    Platform.OS === 'android'
+      ? (RNStatusBar.currentHeight || 24) + 12
+      : isCompactScreen
+        ? 44
+        : 54;
+
+  const bottomSafeInset = Platform.OS === 'ios' ? 26 : 12;
+
+  const renderActiveScreen = () => {
+    switch (activeTab) {
+      case 'wardrobe':
+        return <MyWardrobeScreen />;
+      case 'studio':
+        return <OutfitStudioScreen />;
+      case 'planner':
+        return <OutfitPlannerScreen />;
+      case 'profile':
+        return (
+          <ProfileScreen
+            isGuest={isGuest}
+            onNavigateToCreateAccount={onNavigateToCreateAccount}
+            onNavigateToSignIn={onNavigateToSignIn}
+            onReturnToWelcome={onReturnToWelcome}
+          />
+        );
+      case 'discover':
+      default:
+        return <DiscoverScreen />;
+    }
+  };
+
+  return (
+    <View style={styles.root}>
+      <StatusBar style="dark" translucent backgroundColor="transparent" />
+
+      {/* Consistent Editorial Top Bar */}
+      <View style={[styles.topBar, { paddingTop: topInset }]}>
+        <View style={styles.topBarInner}>
+          <Text style={styles.brandWordmark}>STYLE STUDIO</Text>
+
+          {isGuest ? (
+            <View style={styles.guestBadge}>
+              <Text style={styles.guestBadgeText}>Guest Mode</Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+
+      {/* Active Tab Screen */}
+      <View style={styles.content}>{renderActiveScreen()}</View>
+
+      {/* Fixed 5-Tab Bottom Navigation Bar */}
+      <View style={[styles.tabBar, { paddingBottom: bottomSafeInset }]}>
+        <View style={styles.tabBarInner}>
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.key;
+            const isStudio = tab.key === 'studio';
+            const tintColor = isStudio
+              ? COLORS.white
+              : isActive
+                ? COLORS.espresso
+                : COLORS.espressoMuted;
+
+            return (
+              <Pressable
+                key={tab.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isActive }}
+                accessibilityLabel={tab.label}
+                onPress={() => onSelectTab(tab.key)}
+                style={({ pressed }) => [
+                  styles.tabItem,
+                  isStudio && styles.studioTabItem,
+                  pressed && styles.tabItemPressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.activeIndicator,
+                    isActive && styles.activeIndicatorVisible,
+                  ]}
+                />
+
+                {isStudio ? (
+                  <View
+                    style={[
+                      styles.studioBadge,
+                      isActive
+                        ? styles.studioBadgeActive
+                        : styles.studioBadgeInactive,
+                    ]}
+                  >
+                    <TabIcon name={tab.key} color={tintColor} />
+                  </View>
+                ) : (
+                  <View style={styles.regularIconSlot}>
+                    <TabIcon name={tab.key} color={tintColor} />
+                  </View>
+                )}
+
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                  style={[
+                    styles.tabLabel,
+                    isStudio
+                      ? isActive
+                        ? styles.studioLabelActive
+                        : styles.studioLabelInactive
+                      : isActive
+                        ? styles.tabLabelActive
+                        : styles.tabLabelInactive,
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const iconStyles = StyleSheet.create({
+  box: {
+    width: 22,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compassRing: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    borderWidth: 1.4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compassDiamond: {
+    width: 6,
+    height: 6,
+    borderWidth: 1.3,
+    transform: [{ rotate: '45deg' }],
+  },
+  wardrobeFrame: {
+    width: 16,
+    height: 17,
+    borderRadius: 2,
+    borderWidth: 1.4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wardrobeDivider: {
+    width: 1.2,
+    height: '100%',
+  },
+  studioBox: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sparkleMain: {
+    position: 'absolute',
+    left: 2,
+    bottom: 2,
+    width: 14,
+    height: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sparkleMainV: {
+    position: 'absolute',
+    width: 2.2,
+    height: 14,
+    borderRadius: 1.5,
+  },
+  sparkleMainH: {
+    position: 'absolute',
+    width: 14,
+    height: 2.2,
+    borderRadius: 1.5,
+  },
+  sparkleMainCore: {
+    width: 6.2,
+    height: 6.2,
+    borderRadius: 1.2,
+    transform: [{ rotate: '45deg' }],
+  },
+  sparkleSmall: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 7,
+    height: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sparkleSmallV: {
+    position: 'absolute',
+    width: 1.5,
+    height: 7,
+    borderRadius: 1,
+  },
+  sparkleSmallH: {
+    position: 'absolute',
+    width: 7,
+    height: 1.5,
+    borderRadius: 1,
+  },
+  sparkleDot: {
+    position: 'absolute',
+    bottom: 4,
+    right: 3.5,
+    width: 2.4,
+    height: 2.4,
+    borderRadius: 1.2,
+  },
+  calendarHooks: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: -1,
+  },
+  calendarHook: {
+    width: 1.5,
+    height: 3.5,
+    borderRadius: 1,
+  },
+  calendarBody: {
+    width: 16,
+    height: 14,
+    borderRadius: 2,
+    borderWidth: 1.4,
+    paddingTop: 3.5,
+  },
+  calendarBar: {
+    width: '100%',
+    height: 1.2,
+  },
+  profileHead: {
+    width: 7.5,
+    height: 7.5,
+    borderRadius: 3.75,
+    borderWidth: 1.4,
+    marginBottom: 2,
+  },
+  profileShoulders: {
+    width: 15,
+    height: 7,
+    borderTopLeftRadius: 7.5,
+    borderTopRightRadius: 7.5,
+    borderWidth: 1.4,
+    borderBottomWidth: 0,
+  },
+});
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: COLORS.ivory,
+  },
+  topBar: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.sand,
+    paddingHorizontal: 26,
+    paddingBottom: 12,
+    backgroundColor: COLORS.ivory,
+  },
+  topBarInner: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  brandWordmark: {
+    fontFamily: SERIF_FONT,
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: 3.8,
+    color: COLORS.charcoal,
+  },
+  guestBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.guestBadgeBg,
+  },
+  guestBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    color: COLORS.espresso,
+  },
+  content: {
+    flex: 1,
+  },
+  tabBar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.sand,
+    backgroundColor: COLORS.ivory,
+    paddingTop: 6,
+    paddingHorizontal: 6,
+  },
+  tabBarInner: {
+    width: '100%',
+    maxWidth: 500,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+    borderRadius: 6,
+  },
+  studioTabItem: {
+    paddingTop: 0,
+  },
+  tabItemPressed: {
+    backgroundColor: COLORS.tabPressed,
+  },
+  activeIndicator: {
+    width: 20,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: 'transparent',
+    marginBottom: 5,
+  },
+  activeIndicatorVisible: {
+    backgroundColor: COLORS.burgundy,
+  },
+  regularIconSlot: {
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  studioBadge: {
+    width: 40,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  studioBadgeActive: {
+    backgroundColor: COLORS.burgundy,
+  },
+  studioBadgeInactive: {
+    backgroundColor: COLORS.burgundySoft,
+  },
+  tabLabel: {
+    fontSize: 10,
+    lineHeight: 13,
+    marginTop: 4,
+    letterSpacing: 0.1,
+    textAlign: 'center',
+  },
+  tabLabelActive: {
+    color: COLORS.espresso,
+    fontWeight: '600',
+  },
+  tabLabelInactive: {
+    color: COLORS.espressoMuted,
+    fontWeight: '400',
+  },
+  studioLabelActive: {
+    color: COLORS.burgundy,
+    fontWeight: '700',
+  },
+  studioLabelInactive: {
+    color: COLORS.espresso,
+    fontWeight: '600',
+  },
+});

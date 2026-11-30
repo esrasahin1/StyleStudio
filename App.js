@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import MainTabShell from './src/navigation/MainTabShell';
 import CreateAccountScreen from './src/screens/CreateAccountScreen';
 import SignInScreen from './src/screens/SignInScreen';
 
@@ -38,6 +39,9 @@ const SERIF_FONT = Platform.select({
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState('welcome');
+  const [isGuest, setIsGuest] = useState(false);
+  const [activeTab, setActiveTab] = useState('discover');
+  const [authReturnScreen, setAuthReturnScreen] = useState('welcome');
   const { width, height } = useWindowDimensions();
   const isCompactScreen = width < 360 || height < 720;
   const needsScroll = height < 660;
@@ -67,14 +71,45 @@ export default function App() {
     Math.min(184, Math.round(wardrobeEdgeX - 10 - (containerPadX + wallLeftInset)))
   );
 
-  const handleActionPress = () => {
-    // Placeholder handler; authentication and navigation will be added later.
+  const handleEnterGuestMode = () => {
+    setIsGuest(true);
+    setActiveTab('discover');
+    setCurrentScreen('main');
   };
+
+  const handleExitGuestMode = () => {
+    setIsGuest(false);
+    setActiveTab('discover');
+    setCurrentScreen('welcome');
+  };
+
+  const openCreateAccount = (returnTarget) => {
+    setAuthReturnScreen(returnTarget);
+    setCurrentScreen('createAccount');
+  };
+
+  const openSignIn = (returnTarget) => {
+    setAuthReturnScreen(returnTarget);
+    setCurrentScreen('signIn');
+  };
+
+  if (currentScreen === 'main') {
+    return (
+      <MainTabShell
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        isGuest={isGuest}
+        onNavigateToCreateAccount={() => openCreateAccount('main')}
+        onNavigateToSignIn={() => openSignIn('main')}
+        onReturnToWelcome={handleExitGuestMode}
+      />
+    );
+  }
 
   if (currentScreen === 'createAccount') {
     return (
       <CreateAccountScreen
-        onBack={() => setCurrentScreen('welcome')}
+        onBack={() => setCurrentScreen(authReturnScreen)}
         onNavigateToSignIn={() => setCurrentScreen('signIn')}
       />
     );
@@ -83,7 +118,7 @@ export default function App() {
   if (currentScreen === 'signIn') {
     return (
       <SignInScreen
-        onBack={() => setCurrentScreen('welcome')}
+        onBack={() => setCurrentScreen(authReturnScreen)}
         onNavigateToCreateAccount={() => setCurrentScreen('createAccount')}
       />
     );
@@ -170,7 +205,7 @@ export default function App() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Create Account"
-            onPress={() => setCurrentScreen('createAccount')}
+            onPress={() => openCreateAccount('welcome')}
             style={({ pressed }) => [
               styles.buttonBase,
               styles.primaryButton,
@@ -183,7 +218,7 @@ export default function App() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Sign In"
-            onPress={() => setCurrentScreen('signIn')}
+            onPress={() => openSignIn('welcome')}
             style={({ pressed }) => [
               styles.buttonBase,
               styles.secondaryButton,
@@ -196,7 +231,7 @@ export default function App() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Try as Guest"
-            onPress={handleActionPress}
+            onPress={handleEnterGuestMode}
             style={({ pressed }) => [
               styles.guestButton,
               pressed && styles.guestButtonPressed,
