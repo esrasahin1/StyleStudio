@@ -1,4 +1,14 @@
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Image,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { DISCOVER_STYLES } from '../data/discoverStyles';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -6,7 +16,7 @@ const COLORS = {
   espresso: '#604638',
   burgundy: '#792F3D',
   charcoal: '#252525',
-  placeholderSurface: 'rgba(213, 197, 178, 0.18)',
+  cardSurface: '#EFE8DC',
 };
 
 const SERIF_FONT = Platform.select({
@@ -15,7 +25,43 @@ const SERIF_FONT = Platform.select({
   default: 'Georgia, serif',
 });
 
-export default function DiscoverScreen() {
+export default function DiscoverScreen({ onSelectStyle }) {
+  const { width, height } = useWindowDimensions();
+  const isCompactScreen = width < 360 || height < 720;
+
+  const rows = [];
+  for (let i = 0; i < DISCOVER_STYLES.length; i += 2) {
+    rows.push(DISCOVER_STYLES.slice(i, i + 2));
+  }
+
+  const renderStyleCard = (styleItem) => (
+    <Pressable
+      key={styleItem.id}
+      accessibilityRole="button"
+      accessibilityLabel={`Explore ${styleItem.name} style`}
+      onPress={() => onSelectStyle && onSelectStyle(styleItem)}
+      style={({ pressed }) => [
+        styles.card,
+        pressed && styles.cardPressed,
+      ]}
+    >
+      <View style={styles.imageFrame}>
+        <Image
+          source={styleItem.coverImage}
+          style={styles.cardImage}
+          resizeMode="cover"
+          accessibilityLabel={`${styleItem.name} fashion inspiration`}
+        />
+      </View>
+
+      <View style={styles.cardFooter}>
+        <Text style={styles.cardTitle} numberOfLines={1}>
+          {styleItem.name}
+        </Text>
+      </View>
+    </Pressable>
+  );
+
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
@@ -23,24 +69,29 @@ export default function DiscoverScreen() {
       bounces={false}
     >
       <View style={styles.container}>
-        <Text style={styles.eyebrow}>STYLE INSPIRATION</Text>
-        <Text style={styles.title}>Discover</Text>
-        <Text style={styles.description}>
-          Explore curated editorial edits, timeless silhouettes, and daily style
-          inspiration tailored to your aesthetic.
-        </Text>
-
-        <View style={styles.divider} />
-
-        <View style={styles.placeholderSection}>
-          <Text style={styles.placeholderTag}>PREVIEW PLACEHOLDER</Text>
-          <Text style={styles.placeholderHeading}>
-            Curated Style Feed Coming Soon
+        {/* Header */}
+        <View style={styles.header}>
+          <Text
+            style={[
+              styles.title,
+              isCompactScreen && styles.titleCompact,
+            ]}
+          >
+            Discover
           </Text>
-          <Text style={styles.placeholderBody}>
-            Seasonal lookbooks, color-palette pairings, and editorial wardrobe
-            stories will appear here in a future update.
+          <Text style={styles.subtitle}>
+            Discover new ways to express your personal style.
           </Text>
+        </View>
+
+        {/* Aligned Two-Column Style Grid */}
+        <View style={styles.grid}>
+          {rows.map((pair, rowIndex) => (
+            <View key={rowIndex} style={styles.row}>
+              {pair.map(renderStyleCard)}
+              {pair.length === 1 ? <View style={styles.cardSpacer} /> : null}
+            </View>
+          ))}
         </View>
       </View>
     </ScrollView>
@@ -50,67 +101,80 @@ export default function DiscoverScreen() {
 const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: 26,
+    paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 28,
+    paddingBottom: 38,
   },
   container: {
     width: '100%',
-    maxWidth: 460,
+    maxWidth: 480,
     alignSelf: 'center',
   },
-  eyebrow: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 2.2,
-    color: COLORS.espresso,
-    marginBottom: 8,
+  header: {
+    paddingHorizontal: 4,
+    marginBottom: 22,
   },
   title: {
     fontFamily: SERIF_FONT,
-    fontSize: 32,
-    lineHeight: 38,
+    fontSize: 34,
+    lineHeight: 40,
     fontWeight: '400',
+    letterSpacing: -0.4,
     color: COLORS.charcoal,
   },
-  description: {
+  titleCompact: {
+    fontSize: 29,
+    lineHeight: 35,
+  },
+  subtitle: {
     fontSize: 14.5,
     lineHeight: 22,
     color: COLORS.espresso,
-    marginTop: 10,
+    marginTop: 8,
+    maxWidth: 320,
   },
-  divider: {
-    width: '100%',
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: COLORS.sand,
-    marginVertical: 26,
+  grid: {
+    gap: 14,
   },
-  placeholderSection: {
-    borderWidth: 1,
-    borderStyle: 'dashed',
+  row: {
+    flexDirection: 'row',
+    gap: 14,
+  },
+  card: {
+    flex: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.sand,
-    borderRadius: 6,
-    backgroundColor: COLORS.placeholderSurface,
-    paddingHorizontal: 20,
-    paddingVertical: 24,
+    backgroundColor: COLORS.cardSurface,
   },
-  placeholderTag: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    letterSpacing: 1.8,
-    color: COLORS.burgundy,
-    marginBottom: 8,
+  cardSpacer: {
+    flex: 1,
   },
-  placeholderHeading: {
+  cardPressed: {
+    opacity: 0.9,
+  },
+  imageFrame: {
+    width: '100%',
+    aspectRatio: 0.72,
+    overflow: 'hidden',
+    backgroundColor: COLORS.sand,
+  },
+  cardImage: {
+    width: '100%',
+    height: '100%',
+  },
+  cardFooter: {
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    backgroundColor: COLORS.ivory,
+  },
+  cardTitle: {
     fontFamily: SERIF_FONT,
-    fontSize: 20,
-    lineHeight: 26,
-    color: COLORS.charcoal,
-    marginBottom: 8,
-  },
-  placeholderBody: {
-    fontSize: 13.5,
+    fontSize: 16,
     lineHeight: 21,
-    color: COLORS.espresso,
+    fontWeight: '400',
+    color: COLORS.charcoal,
+    letterSpacing: 0.1,
   },
 });

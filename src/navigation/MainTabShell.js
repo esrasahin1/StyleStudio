@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   Platform,
@@ -13,6 +14,7 @@ import MyWardrobeScreen from '../screens/MyWardrobeScreen';
 import OutfitPlannerScreen from '../screens/OutfitPlannerScreen';
 import OutfitStudioScreen from '../screens/OutfitStudioScreen';
 import ProfileScreen from '../screens/ProfileScreen';
+import StyleDetailScreen from '../screens/StyleDetailScreen';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -117,6 +119,9 @@ export default function MainTabShell({
   const { width, height } = useWindowDimensions();
   const isCompactScreen = width < 360 || height < 720;
 
+  const [selectedDiscoverStyle, setSelectedDiscoverStyle] = useState(null);
+  const [selectedStudioStyle, setSelectedStudioStyle] = useState(null);
+
   const topInset =
     Platform.OS === 'android'
       ? (RNStatusBar.currentHeight || 24) + 12
@@ -126,12 +131,30 @@ export default function MainTabShell({
 
   const bottomSafeInset = Platform.OS === 'ios' ? 26 : 12;
 
+  const handleTabPress = (tabKey) => {
+    if (tabKey === 'discover') {
+      setSelectedDiscoverStyle(null);
+    }
+    onSelectTab(tabKey);
+  };
+
+  const handleCreateStyleWithWardrobe = (styleItem) => {
+    setSelectedStudioStyle(styleItem);
+    setSelectedDiscoverStyle(null);
+    onSelectTab('studio');
+  };
+
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'wardrobe':
         return <MyWardrobeScreen />;
       case 'studio':
-        return <OutfitStudioScreen />;
+        return (
+          <OutfitStudioScreen
+            selectedStyle={selectedStudioStyle}
+            onClearSelectedStyle={() => setSelectedStudioStyle(null)}
+          />
+        );
       case 'planner':
         return <OutfitPlannerScreen />;
       case 'profile':
@@ -145,7 +168,20 @@ export default function MainTabShell({
         );
       case 'discover':
       default:
-        return <DiscoverScreen />;
+        if (selectedDiscoverStyle) {
+          return (
+            <StyleDetailScreen
+              styleItem={selectedDiscoverStyle}
+              onBack={() => setSelectedDiscoverStyle(null)}
+              onCreateStyleWithWardrobe={handleCreateStyleWithWardrobe}
+            />
+          );
+        }
+        return (
+          <DiscoverScreen
+            onSelectStyle={(styleItem) => setSelectedDiscoverStyle(styleItem)}
+          />
+        );
     }
   };
 
@@ -187,7 +223,7 @@ export default function MainTabShell({
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isActive }}
                 accessibilityLabel={tab.label}
-                onPress={() => onSelectTab(tab.key)}
+                onPress={() => handleTabPress(tab.key)}
                 style={({ pressed }) => [
                   styles.tabItem,
                   isStudio && styles.studioTabItem,

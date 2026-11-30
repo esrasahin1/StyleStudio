@@ -17,12 +17,17 @@ const SERIF_FONT = Platform.select({
   default: 'Georgia, serif',
 });
 
-export default function OutfitStudioScreen() {
+export default function OutfitStudioScreen({
+  selectedStyle,
+  onClearSelectedStyle,
+}) {
   const [notice, setNotice] = useState('');
 
   const handleCreateOutfitPlaceholder = () => {
     setNotice(
-      'Preview mode: Outfit creation is a placeholder and not enabled yet.'
+      selectedStyle
+        ? `Preview mode: Creating a ${selectedStyle.name} outfit is a placeholder and not enabled yet.`
+        : 'Preview mode: Outfit creation is a placeholder and not enabled yet.'
     );
   };
 
@@ -39,6 +44,36 @@ export default function OutfitStudioScreen() {
           Pair garments from your own wardrobe to compose intentional outfits
           and save signature looks for any occasion.
         </Text>
+
+        {selectedStyle ? (
+          <View style={styles.selectedStyleBanner}>
+            <View style={styles.selectedStyleHeader}>
+              <Text style={styles.selectedStyleTag}>SELECTED STYLE</Text>
+              {onClearSelectedStyle ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear selected style"
+                  onPress={onClearSelectedStyle}
+                  hitSlop={8}
+                >
+                  <Text style={styles.clearStyleText}>Clear</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <Text style={styles.selectedStyleName}>{selectedStyle.name}</Text>
+            <View style={styles.selectedPaletteRow}>
+              {selectedStyle.palette.map((swatch) => (
+                <View
+                  key={swatch.name}
+                  style={[
+                    styles.selectedSwatchDot,
+                    { backgroundColor: swatch.hex },
+                  ]}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.divider} />
 
@@ -104,6 +139,50 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: COLORS.espresso,
     marginTop: 10,
+  },
+  selectedStyleBanner: {
+    marginTop: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.placeholderSurface,
+  },
+  selectedStyleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  selectedStyleTag: {
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 1.8,
+    color: COLORS.burgundy,
+  },
+  clearStyleText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.espresso,
+  },
+  selectedStyleName: {
+    fontFamily: SERIF_FONT,
+    fontSize: 20,
+    lineHeight: 26,
+    color: COLORS.charcoal,
+  },
+  selectedPaletteRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  selectedSwatchDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
   },
   divider: {
     width: '100%',
