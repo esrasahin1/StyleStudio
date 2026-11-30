@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   ImageBackground,
@@ -10,6 +11,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import CreateAccountScreen from './src/screens/CreateAccountScreen';
+import SignInScreen from './src/screens/SignInScreen';
 
 const WELCOME_IMAGE = require('./assets/welcome-wardrobe-clean.jpg');
 
@@ -34,6 +37,7 @@ const SERIF_FONT = Platform.select({
 });
 
 export default function App() {
+  const [currentScreen, setCurrentScreen] = useState('welcome');
   const { width, height } = useWindowDimensions();
   const isCompactScreen = width < 360 || height < 720;
   const needsScroll = height < 660;
@@ -66,6 +70,24 @@ export default function App() {
   const handleActionPress = () => {
     // Placeholder handler; authentication and navigation will be added later.
   };
+
+  if (currentScreen === 'createAccount') {
+    return (
+      <CreateAccountScreen
+        onBack={() => setCurrentScreen('welcome')}
+        onNavigateToSignIn={() => setCurrentScreen('signIn')}
+      />
+    );
+  }
+
+  if (currentScreen === 'signIn') {
+    return (
+      <SignInScreen
+        onBack={() => setCurrentScreen('welcome')}
+        onNavigateToCreateAccount={() => setCurrentScreen('createAccount')}
+      />
+    );
+  }
 
   const screenLayout = (
     <View
@@ -148,7 +170,7 @@ export default function App() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Create Account"
-            onPress={handleActionPress}
+            onPress={() => setCurrentScreen('createAccount')}
             style={({ pressed }) => [
               styles.buttonBase,
               styles.primaryButton,
@@ -161,7 +183,7 @@ export default function App() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Sign In"
-            onPress={handleActionPress}
+            onPress={() => setCurrentScreen('signIn')}
             style={({ pressed }) => [
               styles.buttonBase,
               styles.secondaryButton,
