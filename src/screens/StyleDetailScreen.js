@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import {
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
+  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -26,13 +29,61 @@ const SERIF_FONT = Platform.select({
   default: 'Georgia, serif',
 });
 
+function resolveGalleryAspectRatio(item, source) {
+  if (
+    item &&
+    typeof item === 'object' &&
+    typeof item.aspectRatio === 'number' &&
+    item.aspectRatio > 0
+  ) {
+    return item.aspectRatio;
+  }
+
+  const resolved = Image.resolveAssetSource(source);
+  if (resolved && resolved.width > 0 && resolved.height > 0) {
+    return resolved.width / resolved.height;
+  }
+
+  return 0.67;
+}
+
+function buildGalleryLayout(items) {
+  const normalized = [];
+  const left = [];
+  const right = [];
+  let leftHeight = 0;
+  let rightHeight = 0;
+
+  items.forEach((item, index) => {
+    const isObject = item && typeof item === 'object' && 'source' in item;
+    const source = isObject ? item.source : item;
+    const aspectRatio = resolveGalleryAspectRatio(item, source);
+
+    const entry = { key: `${index}`, source, aspectRatio, index };
+    normalized.push(entry);
+    const relativeHeight = 1 / aspectRatio;
+
+    if (leftHeight <= rightHeight) {
+      left.push(entry);
+      leftHeight += relativeHeight;
+    } else {
+      right.push(entry);
+      rightHeight += relativeHeight;
+    }
+  });
+
+  return { normalized, left, right };
+}
+
 export default function StyleDetailScreen({
   styleItem,
   onBack,
+  backLabel = 'Discover',
   onCreateStyleWithWardrobe,
 }) {
   const { width, height } = useWindowDimensions();
   const isCompactScreen = width < 360 || height < 720;
+  const [activeImageIndex, setActiveImageIndex] = useState(null);
 
   if (!styleItem) {
     return null;
@@ -40,18 +91,90 @@ export default function StyleDetailScreen({
 
   const hasGalleryImages =
     Array.isArray(styleItem.gallery) && styleItem.gallery.length > 0;
+  const galleryLayout = hasGalleryImages
+    ? buildGalleryLayout(styleItem.gallery)
+    : null;
+
+  const coverFrameHeight = isCompactScreen ? 300 : 360;
+  const coverContainerWidth = Math.min(width - 44, 460);
+  const coverResizeMode = styleItem.detailCoverResizeMode || 'cover';
+  const hasCustomCoverCrop =
+    coverResizeMode === 'cover' &&
+    typeof styleItem.detailCoverCropTop === 'number' &&
+    typeof styleItem.detailCoverNaturalRatio === 'number' &&
+    styleItem.detailCoverNaturalRatio > 0;
+  const croppedCoverHeight = hasCustomCoverCrop
+    ? Math.max(
+        coverFrameHeight,
+        coverContainerWidth / styleItem.detailCoverNaturalRatio
+      )
+    : coverFrameHeight;
+  const croppedCoverOffsetTop = hasCustomCoverCrop
+    ? -Math.min(
+        Math.max(0, croppedCoverHeight - coverFrameHeight),
+        Math.round(croppedCoverHeight * styleItem.detailCoverCropTop)
+      )
+    : 0;
+  const totalGalleryCount = galleryLayout ? galleryLayout.normalized.length : 0;
+  const activeViewerEntry =
+    galleryLayout &&
+    activeImageIndex !== null &&
+    activeImageIndex >= 0 &&
+    activeImageIndex < totalGalleryCount
+      ? galleryLayout.normalized[activeImageIndex]
+      : null;
+
+  const viewerTopInset =
+    Platform.OS === 'android'
+      ? (RNStatusBar.currentHeight || 24) + 12
+      : isCompactScreen
+        ? 44
+        : 54;
+  const viewerBottomInset = Platform.OS === 'ios' ? 32 : 20;
+
+  const handleCloseViewer = () => setActiveImageIndex(null);
+  const handlePrevImage = () => {
+    setActiveImageIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
+  };
+  const handleNextImage = () => {
+    setActiveImageIndex((prev) =>
+      prev !== null && prev < totalGalleryCount - 1 ? prev + 1 : prev
+    );
+  };
+
+  const renderGalleryCard = (entry) => (
+    <Pressable
+      key={entry.key}
+      accessibilityRole="button"
+      accessibilityLabel={`View ${styleItem.name} inspiration look ${entry.index + 1} full screen`}
+      onPress={() => setActiveImageIndex(entry.index)}
+      style={({ pressed }) => [
+        styles.galleryCard,
+        { aspectRatio: entry.aspectRatio },
+        pressed && styles.galleryCardPressed,
+      ]}
+    >
+      <Image
+        source={entry.source}
+        style={styles.galleryImage}
+        resizeMode="contain"
+        accessibilityLabel={`${styleItem.name} inspiration look ${entry.index + 1}`}
+      />
+    </Pressable>
+  );
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.scrollContent}
-      showsVerticalScrollIndicator={false}
-      bounces={false}
-    >
+    <>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
       <View style={styles.container}>
         {/* Back Navigation */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Back to Discover"
+          accessibilityLabel={`Back to ${backLabel}`}
           onPress={onBack}
           hitSlop={10}
           style={({ pressed }) => [
@@ -60,18 +183,34 @@ export default function StyleDetailScreen({
           ]}
         >
           <Text style={styles.backArrow}>←</Text>
-          <Text style={styles.backText}>Discover</Text>
+          <Text style={styles.backText}>{backLabel}</Text>
         </Pressable>
 
         {/* Cover Image */}
-        <View style={styles.coverFrame}>
+        <View
+          style={[
+            styles.coverFrame,
+            { height: coverFrameHeight },
+            coverResizeMode === 'contain' && styles.coverFrameContain,
+          ]}
+        >
           <Image
             source={styleItem.coverImage}
-            style={[
-              styles.coverImage,
-              isCompactScreen && styles.coverImageCompact,
-            ]}
-            resizeMode="cover"
+            style={
+              hasCustomCoverCrop
+                ? [
+                    styles.coverImageCropped,
+                    {
+                      height: croppedCoverHeight,
+                      top: croppedCoverOffsetTop,
+                    },
+                  ]
+                : [
+                    styles.coverImage,
+                    isCompactScreen && styles.coverImageCompact,
+                  ]
+            }
+            resizeMode={coverResizeMode}
             accessibilityLabel={`${styleItem.name} cover inspiration`}
           />
         </View>
@@ -121,17 +260,14 @@ export default function StyleDetailScreen({
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>INSPIRATION GALLERY</Text>
 
-          {hasGalleryImages ? (
-            <View style={styles.galleryGrid}>
-              {styleItem.gallery.map((imgSource, index) => (
-                <View key={index} style={styles.galleryCard}>
-                  <Image
-                    source={imgSource}
-                    style={styles.galleryImage}
-                    resizeMode="cover"
-                  />
-                </View>
-              ))}
+          {hasGalleryImages && galleryLayout ? (
+            <View style={styles.masonryRow}>
+              <View style={styles.masonryColumn}>
+                {galleryLayout.left.map(renderGalleryCard)}
+              </View>
+              <View style={styles.masonryColumn}>
+                {galleryLayout.right.map(renderGalleryCard)}
+              </View>
             </View>
           ) : (
             <View style={styles.galleryPlaceholderWrap}>
@@ -170,7 +306,97 @@ export default function StyleDetailScreen({
           </Pressable>
         </View>
       </View>
-    </ScrollView>
+      </ScrollView>
+
+      {/* Full-Screen Gallery Viewer */}
+      <Modal
+        visible={activeViewerEntry !== null}
+        animationType="fade"
+        transparent={false}
+        statusBarTranslucent
+        onRequestClose={handleCloseViewer}
+      >
+        <View style={styles.viewerRoot}>
+          {/* Top Bar */}
+          <View style={[styles.viewerTopBar, { paddingTop: viewerTopInset }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Back to ${styleItem.name}`}
+              onPress={handleCloseViewer}
+              hitSlop={12}
+              style={({ pressed }) => [
+                styles.viewerBackBtn,
+                pressed && styles.viewerBtnPressed,
+              ]}
+            >
+              <Text style={styles.viewerBackArrow}>←</Text>
+              <Text style={styles.viewerBackText}>Back</Text>
+            </Pressable>
+
+            {activeViewerEntry ? (
+              <Text style={styles.viewerCounter}>
+                {activeViewerEntry.index + 1} / {totalGalleryCount}
+              </Text>
+            ) : null}
+          </View>
+
+          {/* Uncropped Full-Screen Image */}
+          <View style={styles.viewerStage}>
+            {activeViewerEntry ? (
+              <Image
+                source={activeViewerEntry.source}
+                style={styles.viewerImage}
+                resizeMode="contain"
+                accessibilityLabel={`${styleItem.name} look ${activeViewerEntry.index + 1} full screen`}
+              />
+            ) : null}
+          </View>
+
+          {/* Bottom Prev / Next Controls */}
+          {totalGalleryCount > 1 && activeViewerEntry ? (
+            <View
+              style={[
+                styles.viewerBottomBar,
+                { paddingBottom: viewerBottomInset },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Previous photo"
+                disabled={activeViewerEntry.index === 0}
+                onPress={handlePrevImage}
+                style={({ pressed }) => [
+                  styles.viewerNavBtn,
+                  activeViewerEntry.index === 0 && styles.viewerNavBtnDisabled,
+                  pressed &&
+                    activeViewerEntry.index > 0 &&
+                    styles.viewerBtnPressed,
+                ]}
+              >
+                <Text style={styles.viewerNavText}>‹ Previous</Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Next photo"
+                disabled={activeViewerEntry.index === totalGalleryCount - 1}
+                onPress={handleNextImage}
+                style={({ pressed }) => [
+                  styles.viewerNavBtn,
+                  activeViewerEntry.index === totalGalleryCount - 1 &&
+                    styles.viewerNavBtnDisabled,
+                  pressed &&
+                    activeViewerEntry.index < totalGalleryCount - 1 &&
+                    styles.viewerBtnPressed,
+                ]}
+              >
+                <Text style={styles.viewerNavText}>Next ›</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -217,9 +443,18 @@ const styles = StyleSheet.create({
     borderColor: COLORS.sand,
     backgroundColor: COLORS.sand,
   },
+  coverFrameContain: {
+    backgroundColor: COLORS.ivory,
+  },
   coverImage: {
     width: '100%',
     height: 360,
+  },
+  coverImageCropped: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    width: '100%',
   },
   coverImageCompact: {
     height: 300,
@@ -296,22 +531,108 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: COLORS.espresso,
   },
-  galleryGrid: {
+  masonryRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  masonryColumn: {
+    flex: 1,
     gap: 12,
   },
   galleryCard: {
-    width: '48%',
-    aspectRatio: 0.75,
-    borderRadius: 10,
+    width: '100%',
+    borderRadius: 12,
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.sand,
+    backgroundColor: COLORS.ivory,
+  },
+  galleryCardPressed: {
+    opacity: 0.88,
   },
   galleryImage: {
     width: '100%',
     height: '100%',
+  },
+  viewerRoot: {
+    flex: 1,
+    backgroundColor: '#161514',
+  },
+  viewerTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+  },
+  viewerBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(213, 197, 178, 0.35)',
+    backgroundColor: 'rgba(37, 37, 37, 0.72)',
+  },
+  viewerBackArrow: {
+    fontSize: 17,
+    color: COLORS.ivory,
+    marginRight: 6,
+  },
+  viewerBackText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.ivory,
+    letterSpacing: 0.3,
+  },
+  viewerCounter: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 1,
+    color: COLORS.sand,
+  },
+  viewerStage: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  viewerBottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    gap: 12,
+  },
+  viewerNavBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(213, 197, 178, 0.35)',
+    backgroundColor: 'rgba(37, 37, 37, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerNavBtnDisabled: {
+    opacity: 0.35,
+  },
+  viewerBtnPressed: {
+    backgroundColor: 'rgba(213, 197, 178, 0.22)',
+  },
+  viewerNavText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.ivory,
+    letterSpacing: 0.4,
   },
   galleryPlaceholderWrap: {
     width: '100%',

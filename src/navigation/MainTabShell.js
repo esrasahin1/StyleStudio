@@ -9,7 +9,11 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import AiStylistScreen from '../screens/AiStylistScreen';
+import ColorMatchChallengeScreen from '../screens/ColorMatchChallengeScreen';
+import ColorStudioDetailScreen from '../screens/ColorStudioDetailScreen';
 import DiscoverScreen from '../screens/DiscoverScreen';
+import ExploreStylesScreen from '../screens/ExploreStylesScreen';
 import MyWardrobeScreen from '../screens/MyWardrobeScreen';
 import OutfitPlannerScreen from '../screens/OutfitPlannerScreen';
 import OutfitStudioScreen from '../screens/OutfitStudioScreen';
@@ -119,8 +123,9 @@ export default function MainTabShell({
   const { width, height } = useWindowDimensions();
   const isCompactScreen = width < 360 || height < 720;
 
-  const [selectedDiscoverStyle, setSelectedDiscoverStyle] = useState(null);
+  const [discoverRoute, setDiscoverRoute] = useState({ screen: 'home' });
   const [selectedStudioStyle, setSelectedStudioStyle] = useState(null);
+  const [savedColorMatches, setSavedColorMatches] = useState([]);
 
   const topInset =
     Platform.OS === 'android'
@@ -133,15 +138,100 @@ export default function MainTabShell({
 
   const handleTabPress = (tabKey) => {
     if (tabKey === 'discover') {
-      setSelectedDiscoverStyle(null);
+      setDiscoverRoute({ screen: 'home' });
     }
     onSelectTab(tabKey);
   };
 
   const handleCreateStyleWithWardrobe = (styleItem) => {
     setSelectedStudioStyle(styleItem);
-    setSelectedDiscoverStyle(null);
+    setDiscoverRoute({ screen: 'home' });
     onSelectTab('studio');
+  };
+
+  const handleSaveColorMatch = (entry) => {
+    setSavedColorMatches((prev) => [entry, ...prev]);
+  };
+
+  const handleDeleteColorMatch = (entryId) => {
+    setSavedColorMatches((prev) => prev.filter((item) => item.id !== entryId));
+  };
+
+  const renderDiscoverStack = () => {
+    if (discoverRoute.screen === 'styleDetail') {
+      const returnToExplore = discoverRoute.from === 'exploreStyles';
+      return (
+        <StyleDetailScreen
+          styleItem={discoverRoute.styleItem}
+          backLabel={returnToExplore ? 'Explore Styles' : 'Discover'}
+          onBack={() =>
+            setDiscoverRoute(
+              returnToExplore ? { screen: 'exploreStyles' } : { screen: 'home' }
+            )
+          }
+          onCreateStyleWithWardrobe={handleCreateStyleWithWardrobe}
+        />
+      );
+    }
+
+    if (discoverRoute.screen === 'exploreStyles') {
+      return (
+        <ExploreStylesScreen
+          onBack={() => setDiscoverRoute({ screen: 'home' })}
+          onSelectStyle={(styleItem) =>
+            setDiscoverRoute({
+              screen: 'styleDetail',
+              styleItem,
+              from: 'exploreStyles',
+            })
+          }
+        />
+      );
+    }
+
+    if (discoverRoute.screen === 'colorStudio') {
+      if (discoverRoute.featureId === 'color-match-challenge') {
+        return (
+          <ColorMatchChallengeScreen
+            onBack={() => setDiscoverRoute({ screen: 'home' })}
+            savedCombinations={savedColorMatches}
+            onSaveCombination={handleSaveColorMatch}
+            onDeleteCombination={handleDeleteColorMatch}
+          />
+        );
+      }
+      return (
+        <ColorStudioDetailScreen
+          featureId={discoverRoute.featureId}
+          onBack={() => setDiscoverRoute({ screen: 'home' })}
+        />
+      );
+    }
+
+    if (discoverRoute.screen === 'aiStylist') {
+      return (
+        <AiStylistScreen onBack={() => setDiscoverRoute({ screen: 'home' })} />
+      );
+    }
+
+    return (
+      <DiscoverScreen
+        onSelectStyle={(styleItem) =>
+          setDiscoverRoute({
+            screen: 'styleDetail',
+            styleItem,
+            from: 'home',
+          })
+        }
+        onOpenExploreStyles={() =>
+          setDiscoverRoute({ screen: 'exploreStyles' })
+        }
+        onOpenColorStudioFeature={(featureId) =>
+          setDiscoverRoute({ screen: 'colorStudio', featureId })
+        }
+        onOpenAiStylist={() => setDiscoverRoute({ screen: 'aiStylist' })}
+      />
+    );
   };
 
   const renderActiveScreen = () => {
@@ -168,20 +258,7 @@ export default function MainTabShell({
         );
       case 'discover':
       default:
-        if (selectedDiscoverStyle) {
-          return (
-            <StyleDetailScreen
-              styleItem={selectedDiscoverStyle}
-              onBack={() => setSelectedDiscoverStyle(null)}
-              onCreateStyleWithWardrobe={handleCreateStyleWithWardrobe}
-            />
-          );
-        }
-        return (
-          <DiscoverScreen
-            onSelectStyle={(styleItem) => setSelectedDiscoverStyle(styleItem)}
-          />
-        );
+        return renderDiscoverStack();
     }
   };
 
