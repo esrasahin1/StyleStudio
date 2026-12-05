@@ -1,0 +1,333 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+export const STORAGE_KEYS = {
+  SAVED_COLOR_MATCHES: '@stylestudio/savedColorMatches',
+  PERSONAL_COLOR_PROFILE: '@stylestudio/personalColorProfile',
+  RECOLOR_EXPERIMENTS: '@stylestudio/recolorExperiments',
+};
+
+/**
+ * Normalizes a hex string to canonical uppercase #RRGGBB format, or null if invalid.
+ */
+function canonicalizeHex(hex) {
+  if (typeof hex !== 'string') {
+    return null;
+  }
+  const clean = hex.trim().replace(/^#/, '').toUpperCase();
+  if (/^[0-9A-F]{3}$/.test(clean)) {
+    return (
+      '#' +
+      clean
+        .split('')
+        .map((ch) => ch + ch)
+        .join('')
+    );
+  }
+  if (/^[0-9A-F]{6}$/.test(clean)) {
+    return `#${clean}`;
+  }
+  return null;
+}
+
+/**
+ * Produces an order-independent canonical signature for a list of selected colors.
+ * Uses canonical uppercase HEX when available so preset and custom picker colors
+ * with the same HEX are treated as identical, falling back to `.id` for strings.
+ */
+export function normalizeColorSignature(colors) {
+  if (!Array.isArray(colors)) {
+    return '';
+  }
+
+  return colors
+    .map((item) => {
+      if (typeof item === 'string') {
+        return canonicalizeHex(item) || item.trim();
+      }
+      if (item && typeof item === 'object') {
+        return (
+          canonicalizeHex(item.hex) ||
+          (typeof item.id === 'string' ? item.id.trim() : '')
+        );
+      }
+      return '';
+    })
+    .filter((token) => token.length > 0)
+    .sort()
+    .join('|');
+}
+
+function sanitizeColorMatchLayers(rawLayers) {
+  if (!rawLayers || typeof rawLayers !== 'object' || Array.isArray(rawLayers)) {
+    return null;
+  }
+  const toScore = (val) =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.max(0, Math.min(100, Math.round(val)))
+      : null;
+
+  const colorTheory = toScore(rawLayers.colorTheory);
+  const fashionHarmony = toScore(rawLayers.fashionHarmony);
+  if (colorTheory === null || fashionHarmony === null) {
+    return null;
+  }
+
+  let personalCompatibility = null;
+  if (
+    rawLayers.personalCompatibility !== null &&
+    rawLayers.personalCompatibility !== undefined
+  ) {
+    const parsedPersonal = toScore(rawLayers.personalCompatibility);
+    if (parsedPersonal === null) {
+      return null;
+    }
+    personalCompatibility = parsedPersonal;
+  }
+
+  const personalCompatibilityIncluded =
+    personalCompatibility !== null &&
+    Boolean(rawLayers.personalCompatibilityIncluded);
+
+  return {
+    colorTheory,
+    fashionHarmony,
+    personalCompatibility,
+    personalCompatibilityIncluded,
+  };
+}
+
+/**
+ * Validates and normalizes saved Color Match entries loaded from storage.
+ * Safely drops malformed entries and deduplicates order-independently.
+ * Backward-compatible with v1 records (without layers) and v2 records (with layers).
+ */
+export function sanitizeSavedColorMatches(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const seenSignatures = new Set();
+  const validEntries = [];
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.colors)) {
+      continue;
+    }
+
+    const validColors = entry.colors
+      .filter(
+        (c) =>
+          c &&
+          typeof c === 'object' &&
+          typeof c.hex === 'string' &&
+          canonicalizeHex(c.hex) !== null
+      )
+      .map((c) => {
+        const hex = canonicalizeHex(c.hex);
+        return {
+          ...c,
+          id:
+            typeof c.id === 'string' && c.id.length > 0
+              ? c.id
+              : hex,
+          name:
+            typeof c.name === 'string' && c.name.length > 0
+              ? c.name
+              : hex,
+          hex,
+        };
+      });
+
+    if (validColors.length < 2 || validColors.length > 5) {
+      continue;
+    }
+
+    const normalizedSig = normalizeColorSignature(validColors);
+    if (!normalizedSig || seenSignatures.has(normalizedSig)) {
+      continue;
+    }
+
+    seenSignatures.add(normalizedSig);
+    const cleanLayers = sanitizeColorMatchLayers(entry.layers);
+    const normalizedEntry = {
+      id:
+        typeof entry.id === 'string' && entry.id.length > 0
+          ? entry.id
+          : `${normalizedSig}-${validEntries.length}`,
+      signature: normalizedSig,
+      colors: validColors,
+      score:
+        typeof entry.score === 'number' && Number.isFinite(entry.score)
+          ? Math.max(0, Math.min(100, Math.round(entry.score)))
+          : 0,
+      label:
+        typeof entry.label === 'string' && entry.label.length > 0
+          ? entry.label
+          : 'Saved Palette',
+    };
+    if (cleanLayers) {
+      normalizedEntry.layers = cleanLayers;
+    }
+    validEntries.push(normalizedEntry);
+  }
+
+  return validEntries;
+}
+
+/**
+ * Validates and normalizes a saved Personal Color Profile from storage.
+ * Returns null safely if data is missing, malformed, or corrupted.
+ */
+export function sanitizePersonalColorProfile(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+
+  if (!raw.answers || typeof raw.answers !== 'object' || Array.isArray(raw.answers)) {
+    return null;
+  }
+
+  const allowedAnswerKeys = [
+    'undertone',
+    'skinDepth',
+    'hairColor',
+    'eyeColor',
+    'naturalContrast',
+    'colorCharacter',
+    'outfitContrast',
+    'favoriteNeutrals',
+    'preferredCombination',
+  ];
+
+  const cleanAnswers = {};
+  for (const key of allowedAnswerKeys) {
+    const val = raw.answers[key];
+    if (key === 'colorCharacter' || key === 'favoriteNeutrals') {
+      if (Array.isArray(val)) {
+        cleanAnswers[key] = val.filter(
+          (item) => typeof item === 'string' && item.trim().length > 0
+        );
+      }
+    } else if (typeof val === 'string' && val.trim().length > 0) {
+      cleanAnswers[key] = val.trim();
+    }
+  }
+
+  return {
+    schemaVersion:
+      typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 1,
+    source:
+      typeof raw.source === 'string' && raw.source.length > 0
+        ? raw.source
+        : 'self_assessment',
+    answers: cleanAnswers,
+    updatedAt:
+      typeof raw.updatedAt === 'string' && raw.updatedAt.length > 0
+        ? raw.updatedAt
+        : new Date().toISOString(),
+    syncStatus:
+      typeof raw.syncStatus === 'string' && raw.syncStatus.length > 0
+        ? raw.syncStatus
+        : 'local_only',
+  };
+}
+
+export async function saveJson(key, value, storage = AsyncStorage) {
+  try {
+    const serialized = JSON.stringify(value);
+    await storage.setItem(key, serialized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadJson(key, fallback = null, storage = AsyncStorage) {
+  try {
+    const raw = await storage.getItem(key);
+    if (raw === null || raw === undefined || raw === '') {
+      return fallback;
+    }
+    const parsed = JSON.parse(raw);
+    return parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function removeItem(key, storage = AsyncStorage) {
+  try {
+    await storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates and sanitizes saved Try Different Colors experiment metadata.
+ * Rejects any embedded base64/data URIs so AsyncStorage never holds large binaries.
+ */
+export function sanitizeRecolorExperiments(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const isSafeFileUri = (u) =>
+    typeof u === 'string' &&
+    u.trim().length > 0 &&
+    !u.trim().toLowerCase().startsWith('data:');
+
+  const seenIds = new Set();
+  const clean = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.id !== 'string' || !item.id.trim() || seenIds.has(item.id)) {
+      continue;
+    }
+    if (!isSafeFileUri(item.originalUri) || !isSafeFileUri(item.resultUri)) {
+      continue;
+    }
+    const targetHex = canonicalizeHex(item.targetHex);
+    if (!targetHex) continue;
+
+    seenIds.add(item.id);
+    clean.push({
+      id: item.id,
+      schemaVersion: 1,
+      mode: item.mode === 'multi' ? 'multi' : 'single',
+      sourceAssetId:
+        typeof item.sourceAssetId === 'string' && item.sourceAssetId.trim()
+          ? item.sourceAssetId
+          : item.id,
+      sourceType:
+        item.sourceType === 'camera' ||
+        item.sourceType === 'wardrobe' ||
+        item.sourceType === 'outfit'
+          ? item.sourceType
+          : 'gallery',
+      wardrobeItemId:
+        typeof item.wardrobeItemId === 'string' ? item.wardrobeItemId : null,
+      originalUri: item.originalUri,
+      workingUri: isSafeFileUri(item.workingUri)
+        ? item.workingUri
+        : item.originalUri,
+      maskUri: isSafeFileUri(item.maskUri) ? item.maskUri : null,
+      resultUri: item.resultUri,
+      targetHex,
+      targetColorName:
+        typeof item.targetColorName === 'string' && item.targetColorName.trim()
+          ? item.targetColorName.trim()
+          : targetHex,
+      width: Number(item.width) || 0,
+      height: Number(item.height) || 0,
+      createdAt:
+        typeof item.createdAt === 'string'
+          ? item.createdAt
+          : new Date().toISOString(),
+    });
+  }
+
+  return clean;
+}

@@ -138,6 +138,117 @@ export const SEASONAL_PALETTES = [
   },
 ];
 
+export const WINTER_SUB_PALETTES = [
+  {
+    id: 'cool-winter',
+    name: 'Cool Winter',
+    description:
+      'Crisp, frosty elegance built around icy blues, cool navy, pure white, charcoal, and cool berry tones.',
+    swatches: [
+      { name: 'Icy Blue', hex: '#B8D0E6' },
+      { name: 'Cool Navy', hex: '#1F2F4A' },
+      { name: 'Pure White', hex: '#FAFAFA' },
+      { name: 'Charcoal', hex: '#36393F' },
+      { name: 'Cool Berry', hex: '#7E2C4D' },
+    ],
+    outfits: [
+      {
+        id: 'cool-winter-elegant-city',
+        title: 'Elegant City',
+        caption:
+          'Cool navy tailored coat, pure white silk shirt, charcoal wide-leg trousers, icy blue cashmere scarf, and cool berry leather tote.',
+        image: require('../../assets/seasonal-palettes/winter/cool-winter-elegant-city.jpg'),
+      },
+      {
+        id: 'cool-winter-modern-casual',
+        title: 'Modern Casual',
+        caption:
+          'Icy blue cashmere knit over pure white cotton tee, tailored charcoal trousers, cool navy belt, and cool berry crossbody bag.',
+        image: require('../../assets/seasonal-palettes/winter/cool-winter-modern-casual.jpg'),
+      },
+      {
+        id: 'cool-winter-evening-elegance',
+        title: 'Evening Elegance',
+        caption:
+          'Cool berry satin column dress paired with a draped charcoal wool coat, icy blue satin clutch, and dark navy heels.',
+        image: require('../../assets/seasonal-palettes/winter/cool-winter-evening-elegance.jpg'),
+      },
+    ],
+  },
+  {
+    id: 'deep-winter',
+    name: 'Deep Winter',
+    description:
+      'Rich, dramatic depth combining deep burgundy, emerald green, black, deep navy, and plush plum.',
+    swatches: [
+      { name: 'Deep Burgundy', hex: '#5E1826' },
+      { name: 'Emerald Green', hex: '#0E5A42' },
+      { name: 'Black', hex: '#17171A' },
+      { name: 'Deep Navy', hex: '#162238' },
+      { name: 'Plum', hex: '#4C233E' },
+    ],
+    outfits: [
+      {
+        id: 'deep-winter-elegant-city',
+        title: 'Elegant City',
+        caption:
+          'Structured black wool overcoat, emerald green silk blouse, deep navy tailored trousers, and deep burgundy leather bag.',
+        image: require('../../assets/seasonal-palettes/winter/deep-winter-elegant-city.jpg'),
+      },
+      {
+        id: 'deep-winter-modern-casual',
+        title: 'Modern Casual',
+        caption:
+          'Plum cashmere turtleneck, deep navy blazer, black wool trousers, emerald silk neck scarf, and deep burgundy crossbody bag.',
+        image: require('../../assets/seasonal-palettes/winter/deep-winter-modern-casual.jpg'),
+      },
+      {
+        id: 'deep-winter-evening-elegance',
+        title: 'Evening Elegance',
+        caption:
+          'Deep burgundy velvet midi dress layered with a black tailored coat, emerald green satin clutch, and black evening heels.',
+        image: require('../../assets/seasonal-palettes/winter/deep-winter-evening-elegance.jpg'),
+      },
+    ],
+  },
+  {
+    id: 'bright-winter',
+    name: 'Bright Winter',
+    description:
+      'High-clarity, striking contrast uniting vivid cobalt blue, fuchsia, cool red, pure white, and crisp black.',
+    swatches: [
+      { name: 'Vivid Cobalt Blue', hex: '#1B4FD8' },
+      { name: 'Fuchsia', hex: '#D6197A' },
+      { name: 'Cool Red', hex: '#C9182B' },
+      { name: 'Pure White', hex: '#FAFAFA' },
+      { name: 'Crisp Black', hex: '#151517' },
+    ],
+    outfits: [
+      {
+        id: 'bright-winter-elegant-city',
+        title: 'Elegant City',
+        caption:
+          'Vivid cobalt blue tailored blazer, pure white silk shirt, crisp black trousers, and a bold fuchsia structured handbag.',
+        image: require('../../assets/seasonal-palettes/winter/bright-winter-elegant-city.jpg'),
+      },
+      {
+        id: 'bright-winter-modern-casual',
+        title: 'Modern Casual',
+        caption:
+          'Cool red knit layered over crisp pure white poplin shirt, crisp black trousers, vivid cobalt shoulder bag, and white sneakers.',
+        image: require('../../assets/seasonal-palettes/winter/bright-winter-modern-casual.jpg'),
+      },
+      {
+        id: 'bright-winter-evening-elegance',
+        title: 'Evening Elegance',
+        caption:
+          'Vibrant fuchsia silk satin midi dress with a draped crisp black blazer, vivid cobalt satin clutch, and black evening heels.',
+        image: require('../../assets/seasonal-palettes/winter/bright-winter-evening-elegance.jpg'),
+      },
+    ],
+  },
+];
+
 export const PERSONAL_COLOR_DIMENSIONS = [
   {
     title: 'Undertone',

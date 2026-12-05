@@ -7,7 +7,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "StyleStudio uses the camera only when you choose to take a clothing photo to preview alternative colors locally on your device.",
+        "NSPhotoLibraryUsageDescription": "StyleStudio accesses your photo library only when you choose a clothing photo to preview alternative colors locally on your device."
+      }
     },
     "android": {
       "adaptiveIcon": {

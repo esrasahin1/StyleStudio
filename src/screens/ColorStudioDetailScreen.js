@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import {
   GARMENT_COLOR_SWATCHES,
   PERSONAL_COLOR_DIMENSIONS,
   SEASONAL_PALETTES,
+  WINTER_SUB_PALETTES,
 } from '../data/colorStudio';
 
 const COLORS = {
@@ -31,11 +33,98 @@ const SERIF_FONT = Platform.select({
   default: 'Georgia, serif',
 });
 
-function SeasonalPalettesBody() {
+function SeasonalPalettesBody({ onScrollToTop }) {
   const [selectedSeasonId, setSelectedSeasonId] = useState('autumn');
+  const [selectedWinterSubId, setSelectedWinterSubId] = useState(null);
   const activeSeason =
     SEASONAL_PALETTES.find((item) => item.id === selectedSeasonId) ||
     SEASONAL_PALETTES[0];
+  const activeWinterSub = selectedWinterSubId
+    ? WINTER_SUB_PALETTES.find((sub) => sub.id === selectedWinterSubId) || null
+    : null;
+
+  const handleSelectSeason = (seasonId) => {
+    setSelectedSeasonId(seasonId);
+    setSelectedWinterSubId(null);
+  };
+
+  const handleOpenWinterSub = (subId) => {
+    setSelectedWinterSubId(subId);
+    if (onScrollToTop) {
+      onScrollToTop();
+    }
+  };
+
+  const handleBackToWinterSubs = () => {
+    setSelectedWinterSubId(null);
+    if (onScrollToTop) {
+      onScrollToTop();
+    }
+  };
+
+  if (selectedSeasonId === 'winter' && activeWinterSub) {
+    return (
+      <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to Winter Sub-Palettes"
+          onPress={handleBackToWinterSubs}
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.subBackButton,
+            pressed && styles.backRowPressed,
+          ]}
+        >
+          <Text style={styles.subBackArrow}>←</Text>
+          <Text style={styles.subBackText}>Winter Sub-Palettes</Text>
+        </Pressable>
+
+        <Text style={styles.eyebrow}>WINTER PALETTE · OUTFIT RECOMMENDATIONS</Text>
+        <Text style={styles.title}>{activeWinterSub.name}</Text>
+        <Text style={styles.description}>{activeWinterSub.description}</Text>
+
+        <View style={styles.subPaletteStripCard}>
+          <View style={styles.winterSwatchRow}>
+            {activeWinterSub.swatches.map((swatch) => (
+              <View key={swatch.name} style={styles.winterSwatchItem}>
+                <View
+                  style={[
+                    styles.winterSwatchDot,
+                    { backgroundColor: swatch.hex },
+                  ]}
+                />
+                <Text style={styles.winterSwatchLabel} numberOfLines={1}>
+                  {swatch.name}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.outfitStack}>
+          {activeWinterSub.outfits.map((outfit) => (
+            <View key={outfit.id} style={styles.outfitCard}>
+              <View style={styles.outfitImageFrame}>
+                <Image
+                  source={outfit.image}
+                  style={styles.outfitImage}
+                  resizeMode="contain"
+                  accessibilityLabel={`${activeWinterSub.name} ${outfit.title} outfit`}
+                />
+              </View>
+              <View style={styles.outfitCardBody}>
+                <Text style={styles.cardEyebrow}>
+                  {activeWinterSub.name.toUpperCase()}
+                </Text>
+                <Text style={styles.outfitTitle}>{outfit.title}</Text>
+                <Text style={styles.cardBody}>{outfit.caption}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View>
@@ -54,7 +143,7 @@ function SeasonalPalettesBody() {
               key={season.id}
               accessibilityRole="button"
               accessibilityState={{ selected: isActive }}
-              onPress={() => setSelectedSeasonId(season.id)}
+              onPress={() => handleSelectSeason(season.id)}
               style={[styles.pill, isActive && styles.pillActive]}
             >
               <Text
@@ -67,31 +156,83 @@ function SeasonalPalettesBody() {
         })}
       </View>
 
-      <View style={styles.editorialCard}>
-        <Text style={styles.cardEyebrow}>
-          {activeSeason.undertone.toUpperCase()}
-        </Text>
-        <Text style={styles.cardHeading}>{activeSeason.name} Palette</Text>
-        <Text style={styles.cardBody}>{activeSeason.summary}</Text>
+      {activeSeason.id === 'winter' ? (
+        <View style={styles.stack}>
+          {WINTER_SUB_PALETTES.map((sub) => (
+            <View key={sub.id} style={styles.editorialCard}>
+              <Text style={styles.cardEyebrow}>WINTER SUB-PALETTE</Text>
+              <Text style={styles.cardHeading}>{sub.name}</Text>
+              <Text style={styles.cardBody}>{sub.description}</Text>
 
-        <View style={styles.swatchGrid}>
-          {activeSeason.swatches.map((swatch) => (
-            <View key={swatch.name} style={styles.swatchItem}>
-              <View
-                style={[styles.swatchSquare, { backgroundColor: swatch.hex }]}
-              />
-              <Text style={styles.swatchName} numberOfLines={1}>
-                {swatch.name}
-              </Text>
+              <View style={styles.winterPreviewBar}>
+                {sub.swatches.map((swatch) => (
+                  <View
+                    key={`${sub.id}-${swatch.name}`}
+                    style={[
+                      styles.winterPreviewSegment,
+                      { backgroundColor: swatch.hex },
+                    ]}
+                  />
+                ))}
+              </View>
+
+              <View style={styles.winterSwatchRow}>
+                {sub.swatches.map((swatch) => (
+                  <View key={swatch.name} style={styles.winterSwatchItem}>
+                    <View
+                      style={[
+                        styles.winterSwatchDot,
+                        { backgroundColor: swatch.hex },
+                      ]}
+                    />
+                    <Text style={styles.winterSwatchLabel} numberOfLines={1}>
+                      {swatch.name}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${sub.name} — View Character Details`}
+                onPress={() => handleOpenWinterSub(sub.id)}
+                style={({ pressed }) => [
+                  styles.winterCtaButton,
+                  pressed && styles.winterCtaButtonPressed,
+                ]}
+              >
+                <Text style={styles.winterCtaText}>View Character Details</Text>
+              </Pressable>
             </View>
           ))}
         </View>
+      ) : (
+        <View style={styles.editorialCard}>
+          <Text style={styles.cardEyebrow}>
+            {activeSeason.undertone.toUpperCase()}
+          </Text>
+          <Text style={styles.cardHeading}>{activeSeason.name} Palette</Text>
+          <Text style={styles.cardBody}>{activeSeason.summary}</Text>
 
-        <View style={styles.noteBox}>
-          <Text style={styles.noteLabel}>STYLING NOTE</Text>
-          <Text style={styles.noteText}>{activeSeason.stylingNote}</Text>
+          <View style={styles.swatchGrid}>
+            {activeSeason.swatches.map((swatch) => (
+              <View key={swatch.name} style={styles.swatchItem}>
+                <View
+                  style={[styles.swatchSquare, { backgroundColor: swatch.hex }]}
+                />
+                <Text style={styles.swatchName} numberOfLines={1}>
+                  {swatch.name}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.noteBox}>
+            <Text style={styles.noteLabel}>STYLING NOTE</Text>
+            <Text style={styles.noteText}>{activeSeason.stylingNote}</Text>
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }
@@ -292,10 +433,17 @@ function TryDifferentColorsBody() {
 }
 
 export default function ColorStudioDetailScreen({ featureId, onBack }) {
+  const scrollRef = useRef(null);
+  const handleScrollToTop = () => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ y: 0, animated: false });
+    }
+  };
+
   const renderBody = () => {
     switch (featureId) {
       case 'seasonal-palettes':
-        return <SeasonalPalettesBody />;
+        return <SeasonalPalettesBody onScrollToTop={handleScrollToTop} />;
       case 'personal-color-analysis':
         return <PersonalColorAnalysisBody />;
       case 'color-harmony':
@@ -303,12 +451,13 @@ export default function ColorStudioDetailScreen({ featureId, onBack }) {
       case 'try-different-colors':
         return <TryDifferentColorsBody />;
       default:
-        return <SeasonalPalettesBody />;
+        return <SeasonalPalettesBody onScrollToTop={handleScrollToTop} />;
     }
   };
 
   return (
     <ScrollView
+      ref={scrollRef}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
       bounces={false}
@@ -610,5 +759,123 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     lineHeight: 20,
     color: COLORS.espresso,
+  },
+  subBackButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginBottom: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.surface,
+  },
+  subBackArrow: {
+    fontSize: 15,
+    color: COLORS.burgundy,
+    marginRight: 6,
+  },
+  subBackText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.burgundy,
+    letterSpacing: 0.2,
+  },
+  winterPreviewBar: {
+    flexDirection: 'row',
+    height: 22,
+    borderRadius: 6,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    marginTop: 14,
+    marginBottom: 12,
+  },
+  winterPreviewSegment: {
+    flex: 1,
+    height: '100%',
+  },
+  winterSwatchRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  winterSwatchItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.ivory,
+  },
+  winterSwatchDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+  },
+  winterSwatchLabel: {
+    fontSize: 11,
+    color: COLORS.charcoal,
+  },
+  winterCtaButton: {
+    marginTop: 16,
+    height: 44,
+    borderRadius: 6,
+    backgroundColor: COLORS.burgundy,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  winterCtaButtonPressed: {
+    opacity: 0.88,
+  },
+  winterCtaText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: COLORS.ivory,
+    letterSpacing: 0.3,
+  },
+  subPaletteStripCard: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.surface,
+    padding: 12,
+    marginBottom: 18,
+  },
+  outfitStack: {
+    gap: 18,
+  },
+  outfitCard: {
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.surface,
+    overflow: 'hidden',
+  },
+  outfitImageFrame: {
+    width: '100%',
+    aspectRatio: 3 / 4,
+    backgroundColor: COLORS.ivory,
+  },
+  outfitImage: {
+    width: '100%',
+    height: '100%',
+  },
+  outfitCardBody: {
+    padding: 16,
+  },
+  outfitTitle: {
+    fontFamily: SERIF_FONT,
+    fontSize: 20,
+    lineHeight: 26,
+    color: COLORS.charcoal,
+    marginBottom: 5,
   },
 });

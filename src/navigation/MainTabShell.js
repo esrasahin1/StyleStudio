@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   Platform,
@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import AiStylistScreen from '../screens/AiStylistScreen';
+import ColorHarmonyScreen from '../screens/ColorHarmonyScreen';
 import ColorMatchChallengeScreen from '../screens/ColorMatchChallengeScreen';
 import ColorStudioDetailScreen from '../screens/ColorStudioDetailScreen';
 import DiscoverScreen from '../screens/DiscoverScreen';
@@ -17,8 +18,21 @@ import ExploreStylesScreen from '../screens/ExploreStylesScreen';
 import MyWardrobeScreen from '../screens/MyWardrobeScreen';
 import OutfitPlannerScreen from '../screens/OutfitPlannerScreen';
 import OutfitStudioScreen from '../screens/OutfitStudioScreen';
+import PersonalColorAnalysisScreen from '../screens/PersonalColorAnalysisScreen';
 import ProfileScreen from '../screens/ProfileScreen';
+import SeasonalPalettesScreen from '../screens/SeasonalPalettesScreen';
 import StyleDetailScreen from '../screens/StyleDetailScreen';
+import TryDifferentColorsScreen from '../screens/TryDifferentColorsScreen';
+import { executeSafeExperimentDeletion } from '../services/imageProcessing/localMediaStore';
+import {
+  loadJson,
+  normalizeColorSignature,
+  sanitizePersonalColorProfile,
+  sanitizeRecolorExperiments,
+  sanitizeSavedColorMatches,
+  saveJson,
+  STORAGE_KEYS,
+} from '../utils/localStorage';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -126,6 +140,101 @@ export default function MainTabShell({
   const [discoverRoute, setDiscoverRoute] = useState({ screen: 'home' });
   const [selectedStudioStyle, setSelectedStudioStyle] = useState(null);
   const [savedColorMatches, setSavedColorMatches] = useState([]);
+  const [personalColorProfile, setPersonalColorProfile] = useState(null);
+  const [savedRecolorExperiments, setSavedRecolorExperiments] = useState([]);
+  const writeQueueRef = useRef(Promise.resolve());
+  const profileWriteQueueRef = useRef(Promise.resolve());
+  const recolorWriteQueueRef = useRef(Promise.resolve());
+  const deletedIdsRef = useRef(new Set());
+  const deletedRecolorIdsRef = useRef(new Set());
+  const hasSavedProfileInSessionRef = useRef(false);
+
+  const persistColorMatches = (nextEntries) => {
+    writeQueueRef.current = writeQueueRef.current.then(() =>
+      saveJson(STORAGE_KEYS.SAVED_COLOR_MATCHES, nextEntries)
+    );
+  };
+
+  const persistPersonalColorProfile = (nextProfile) => {
+    profileWriteQueueRef.current = profileWriteQueueRef.current.then(() =>
+      saveJson(STORAGE_KEYS.PERSONAL_COLOR_PROFILE, nextProfile)
+    );
+  };
+
+  const persistRecolorExperiments = (nextEntries) => {
+    recolorWriteQueueRef.current = recolorWriteQueueRef.current.then(() =>
+      saveJson(STORAGE_KEYS.RECOLOR_EXPERIMENTS, nextEntries)
+    );
+  };
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function hydrateSavedColorMatches() {
+      const stored = await loadJson(STORAGE_KEYS.SAVED_COLOR_MATCHES, []);
+      const restored = sanitizeSavedColorMatches(stored);
+      if (!isMounted) {
+        return;
+      }
+
+      setSavedColorMatches((current) => {
+        // Merge any combinations saved before hydration finished while respecting deletions.
+        const filteredRestored = restored.filter(
+          (item) => !deletedIdsRef.current.has(item.id)
+        );
+        const merged = sanitizeSavedColorMatches([
+          ...current,
+          ...filteredRestored,
+        ]);
+        if (current.length > 0 || deletedIdsRef.current.size > 0) {
+          persistColorMatches(merged);
+        }
+        return merged;
+      });
+    }
+
+    async function hydratePersonalColorProfile() {
+      const storedProfile = await loadJson(
+        STORAGE_KEYS.PERSONAL_COLOR_PROFILE,
+        null
+      );
+      const restoredProfile = sanitizePersonalColorProfile(storedProfile);
+      if (!isMounted || hasSavedProfileInSessionRef.current) {
+        return;
+      }
+      if (restoredProfile) {
+        setPersonalColorProfile(restoredProfile);
+      }
+    }
+
+    async function hydrateRecolorExperiments() {
+      const storedRecolors = await loadJson(
+        STORAGE_KEYS.RECOLOR_EXPERIMENTS,
+        []
+      );
+      const restoredRecolors = sanitizeRecolorExperiments(storedRecolors);
+      if (!isMounted) {
+        return;
+      }
+      setSavedRecolorExperiments((current) => {
+        const filtered = restoredRecolors.filter(
+          (item) => !deletedRecolorIdsRef.current.has(item.id)
+        );
+        const merged = sanitizeRecolorExperiments([...current, ...filtered]);
+        if (current.length > 0 || deletedRecolorIdsRef.current.size > 0) {
+          persistRecolorExperiments(merged);
+        }
+        return merged;
+      });
+    }
+
+    hydrateSavedColorMatches();
+    hydratePersonalColorProfile();
+    hydrateRecolorExperiments();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const topInset =
     Platform.OS === 'android'
@@ -150,11 +259,72 @@ export default function MainTabShell({
   };
 
   const handleSaveColorMatch = (entry) => {
-    setSavedColorMatches((prev) => [entry, ...prev]);
+    const normalizedSig = normalizeColorSignature(entry.colors);
+    if (!normalizedSig) {
+      return;
+    }
+
+    const normalizedEntry = {
+      ...entry,
+      signature: normalizedSig,
+    };
+
+    setSavedColorMatches((prev) => {
+      const exists = prev.some(
+        (item) => normalizeColorSignature(item.colors) === normalizedSig
+      );
+      if (exists) {
+        return prev;
+      }
+      const next = [normalizedEntry, ...prev];
+      persistColorMatches(next);
+      return next;
+    });
   };
 
   const handleDeleteColorMatch = (entryId) => {
-    setSavedColorMatches((prev) => prev.filter((item) => item.id !== entryId));
+    deletedIdsRef.current.add(entryId);
+    setSavedColorMatches((prev) => {
+      const next = prev.filter((item) => item.id !== entryId);
+      persistColorMatches(next);
+      return next;
+    });
+  };
+
+  const handleSavePersonalColorProfile = (profileRecord) => {
+    const clean = sanitizePersonalColorProfile(profileRecord);
+    if (!clean) {
+      return;
+    }
+    hasSavedProfileInSessionRef.current = true;
+    setPersonalColorProfile(clean);
+    persistPersonalColorProfile(clean);
+  };
+
+  const handleSaveRecolorExperiment = (record) => {
+    const cleanList = sanitizeRecolorExperiments([record]);
+    if (cleanList.length === 0) {
+      return;
+    }
+    const cleanEntry = cleanList[0];
+    setSavedRecolorExperiments((prev) => {
+      const next = [cleanEntry, ...prev.filter((item) => item.id !== cleanEntry.id)];
+      persistRecolorExperiments(next);
+      return next;
+    });
+  };
+
+  const handleDeleteRecolorExperiment = (experimentId) => {
+    deletedRecolorIdsRef.current.add(experimentId);
+    setSavedRecolorExperiments((prev) => {
+      const target = prev.find((item) => item.id === experimentId);
+      if (target) {
+        executeSafeExperimentDeletion(target, prev);
+      }
+      const next = prev.filter((item) => item.id !== experimentId);
+      persistRecolorExperiments(next);
+      return next;
+    });
   };
 
   const renderDiscoverStack = () => {
@@ -190,6 +360,13 @@ export default function MainTabShell({
     }
 
     if (discoverRoute.screen === 'colorStudio') {
+      if (discoverRoute.featureId === 'seasonal-palettes') {
+        return (
+          <SeasonalPalettesScreen
+            onBack={() => setDiscoverRoute({ screen: 'home' })}
+          />
+        );
+      }
       if (discoverRoute.featureId === 'color-match-challenge') {
         return (
           <ColorMatchChallengeScreen
@@ -197,6 +374,47 @@ export default function MainTabShell({
             savedCombinations={savedColorMatches}
             onSaveCombination={handleSaveColorMatch}
             onDeleteCombination={handleDeleteColorMatch}
+            personalColorProfile={personalColorProfile}
+            onOpenPersonalColorAnalysis={() =>
+              setDiscoverRoute({
+                screen: 'colorStudio',
+                featureId: 'personal-color-analysis',
+                from: 'color-match-challenge',
+              })
+            }
+          />
+        );
+      }
+      if (discoverRoute.featureId === 'personal-color-analysis') {
+        const returnToChallenge = discoverRoute.from === 'color-match-challenge';
+        return (
+          <PersonalColorAnalysisScreen
+            onBack={() =>
+              setDiscoverRoute(
+                returnToChallenge
+                  ? { screen: 'colorStudio', featureId: 'color-match-challenge' }
+                  : { screen: 'home' }
+              )
+            }
+            savedProfile={personalColorProfile}
+            onSaveProfile={handleSavePersonalColorProfile}
+          />
+        );
+      }
+      if (discoverRoute.featureId === 'color-harmony') {
+        return (
+          <ColorHarmonyScreen
+            onBack={() => setDiscoverRoute({ screen: 'home' })}
+          />
+        );
+      }
+      if (discoverRoute.featureId === 'try-different-colors') {
+        return (
+          <TryDifferentColorsScreen
+            onBack={() => setDiscoverRoute({ screen: 'home' })}
+            savedExperiments={savedRecolorExperiments}
+            onSaveExperiment={handleSaveRecolorExperiment}
+            onDeleteExperiment={handleDeleteRecolorExperiment}
           />
         );
       }
