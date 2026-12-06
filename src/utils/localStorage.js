@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { validateAndNormalizeAvatarProfile } from './avatarProfileModel';
 import { validateAndNormalizeOutfit } from './outfitModel';
 import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
 
@@ -8,6 +9,7 @@ export const STORAGE_KEYS = {
   RECOLOR_EXPERIMENTS: '@stylestudio/recolorExperiments',
   WARDROBE_ITEMS: '@stylestudio/wardrobeItems',
   SAVED_OUTFITS: '@stylestudio/savedOutfits',
+  AVATAR_PROFILE: '@stylestudio/avatarProfile',
 };
 
 /**
@@ -410,4 +412,29 @@ export async function loadSavedOutfits(storage = AsyncStorage) {
 export async function saveSavedOutfits(outfits, storage = AsyncStorage) {
   const clean = sanitizeSavedOutfits(outfits);
   return saveJson(STORAGE_KEYS.SAVED_OUTFITS, clean, storage);
+}
+
+/**
+ * Validates and sanitizes the persisted My Avatar preference profile.
+ * Stores only lightweight JSON preferences — strips unknown fields and never
+ * persists photos or image binaries.
+ */
+export function sanitizeAvatarProfile(raw) {
+  const result = validateAndNormalizeAvatarProfile(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.profile : null;
+}
+
+export async function loadAvatarProfile(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.AVATAR_PROFILE, null, storage);
+  return sanitizeAvatarProfile(stored);
+}
+
+export async function saveAvatarProfile(profile, storage = AsyncStorage) {
+  const clean = sanitizeAvatarProfile(profile);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.AVATAR_PROFILE, clean, storage);
 }

@@ -11,6 +11,7 @@ import {
 import OutfitCard from '../components/OutfitCard';
 import OutfitComposerModal from '../components/OutfitComposerModal';
 import OutfitDetailModal from '../components/OutfitDetailModal';
+import OutfitPreviewModal from '../components/OutfitPreviewModal';
 import {
   filterOutfits,
   OUTFIT_SORT_OPTIONS,
@@ -56,6 +57,7 @@ export default function OutfitStudioScreen({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sortBy, setSortBy] = useState(OUTFIT_SORT_OPTIONS.NEWEST);
   const [selectedOutfitId, setSelectedOutfitId] = useState(null);
+  const [previewVisible, setPreviewVisible] = useState(false);
   const [composerVisible, setComposerVisible] = useState(false);
   const [editingOutfit, setEditingOutfit] = useState(null);
 
@@ -94,6 +96,7 @@ export default function OutfitStudioScreen({
   };
 
   const handleOpenCreate = () => {
+    setPreviewVisible(false);
     setSelectedOutfitId(null);
     setEditingOutfit(null);
     setComposerVisible(true);
@@ -113,14 +116,28 @@ export default function OutfitStudioScreen({
 
   const handleSelectOutfit = (outfit) => {
     if (outfit && outfit.id) {
+      setPreviewVisible(false);
       setSelectedOutfitId(outfit.id);
     }
+  };
+
+  const handlePreviewFromDetail = (outfit) => {
+    if (!outfit || !outfit.id) {
+      return;
+    }
+    setSelectedOutfitId(outfit.id);
+    setPreviewVisible(true);
+  };
+
+  const handleClosePreview = () => {
+    setPreviewVisible(false);
   };
 
   const handleEditFromDetail = (outfit) => {
     if (!outfit) {
       return;
     }
+    setPreviewVisible(false);
     setEditingOutfit(outfit);
     setComposerVisible(true);
   };
@@ -131,6 +148,7 @@ export default function OutfitStudioScreen({
     }
     const result = onDeleteOutfit(outfitId);
     if (result !== false) {
+      setPreviewVisible(false);
       setSelectedOutfitId(null);
     }
   };
@@ -416,13 +434,24 @@ export default function OutfitStudioScreen({
       />
 
       <OutfitDetailModal
-        visible={Boolean(selectedOutfit) && !composerVisible}
+        visible={Boolean(selectedOutfit) && !composerVisible && !previewVisible}
         outfit={selectedOutfit}
         wardrobeItems={wardrobeItems}
-        onClose={() => setSelectedOutfitId(null)}
+        onClose={() => {
+          setPreviewVisible(false);
+          setSelectedOutfitId(null);
+        }}
+        onPreview={handlePreviewFromDetail}
         onEdit={handleEditFromDetail}
         onDelete={handleDeleteFromDetail}
         onToggleFavorite={onToggleOutfitFavorite}
+      />
+
+      <OutfitPreviewModal
+        visible={Boolean(selectedOutfit) && previewVisible && !composerVisible}
+        outfit={selectedOutfit}
+        wardrobeItems={wardrobeItems}
+        onClose={handleClosePreview}
       />
 
       <OutfitComposerModal

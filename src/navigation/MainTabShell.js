@@ -28,6 +28,11 @@ import {
   executeSafeWardrobeDeletion,
 } from '../services/imageProcessing/localMediaStore';
 import {
+  createAvatarProfile,
+  updateAvatarProfile,
+} from '../utils/avatarProfileModel';
+import {
+  loadAvatarProfile,
   loadJson,
   loadSavedOutfits,
   loadWardrobeItems,
@@ -37,6 +42,7 @@ import {
   sanitizeSavedColorMatches,
   sanitizeSavedOutfits,
   sanitizeWardrobeItems,
+  saveAvatarProfile,
   saveJson,
   saveSavedOutfits,
   saveWardrobeItems,
@@ -164,16 +170,20 @@ export default function MainTabShell({
   const [savedRecolorExperiments, setSavedRecolorExperiments] = useState([]);
   const [wardrobeItems, setWardrobeItems] = useState([]);
   const [savedOutfits, setSavedOutfits] = useState([]);
+  const [avatarProfile, setAvatarProfile] = useState(null);
   const savedRecolorExperimentsRef = useRef([]);
   const wardrobeItemsRef = useRef([]);
   const savedOutfitsRef = useRef([]);
+  const avatarProfileRef = useRef(null);
   const hasHydratedWardrobeRef = useRef(false);
   const hasHydratedOutfitsRef = useRef(false);
+  const hasSavedAvatarProfileInSessionRef = useRef(false);
   const writeQueueRef = useRef(Promise.resolve());
   const profileWriteQueueRef = useRef(Promise.resolve());
   const recolorWriteQueueRef = useRef(Promise.resolve());
   const wardrobeWriteQueueRef = useRef(Promise.resolve());
   const outfitsWriteQueueRef = useRef(Promise.resolve());
+  const avatarWriteQueueRef = useRef(Promise.resolve());
   const deletedIdsRef = useRef(new Set());
   const deletedRecolorIdsRef = useRef(new Set());
   const deletedWardrobeIdsRef = useRef(new Set());
@@ -209,6 +219,12 @@ export default function MainTabShell({
   const persistSavedOutfits = (nextOutfits) => {
     outfitsWriteQueueRef.current = outfitsWriteQueueRef.current
       .then(() => saveSavedOutfits(nextOutfits))
+      .catch(() => false);
+  };
+
+  const persistAvatarProfile = (nextProfile) => {
+    avatarWriteQueueRef.current = avatarWriteQueueRef.current
+      .then(() => saveAvatarProfile(nextProfile))
       .catch(() => false);
   };
 
@@ -334,11 +350,23 @@ export default function MainTabShell({
       }
     }
 
+    async function hydrateAvatarProfile() {
+      const restoredAvatar = await loadAvatarProfile();
+      if (!isMounted || hasSavedAvatarProfileInSessionRef.current) {
+        return;
+      }
+      if (restoredAvatar) {
+        avatarProfileRef.current = restoredAvatar;
+        setAvatarProfile(restoredAvatar);
+      }
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
     hydrateWardrobeItems();
     hydrateSavedOutfits();
+    hydrateAvatarProfile();
     return () => {
       isMounted = false;
     };
@@ -617,6 +645,20 @@ export default function MainTabShell({
     persistSavedOutfits(next);
   };
 
+  const handleSaveAvatarProfile = (profileOrPatch) => {
+    const nextProfile = avatarProfileRef.current
+      ? updateAvatarProfile(avatarProfileRef.current, profileOrPatch)
+      : createAvatarProfile(profileOrPatch);
+    if (!nextProfile) {
+      return null;
+    }
+    hasSavedAvatarProfileInSessionRef.current = true;
+    avatarProfileRef.current = nextProfile;
+    setAvatarProfile(nextProfile);
+    persistAvatarProfile(nextProfile);
+    return nextProfile;
+  };
+
   const renderDiscoverStack = () => {
     if (discoverRoute.screen === 'styleDetail') {
       const returnToExplore = discoverRoute.from === 'exploreStyles';
@@ -765,6 +807,8 @@ export default function MainTabShell({
             onUpdateOutfit={handleUpdateOutfit}
             onDeleteOutfit={handleDeleteOutfit}
             onToggleOutfitFavorite={handleToggleOutfitFavorite}
+            avatarProfile={avatarProfile}
+            onSaveAvatarProfile={handleSaveAvatarProfile}
           />
         );
       case 'planner':

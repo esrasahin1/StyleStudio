@@ -45,6 +45,7 @@ export default function OutfitDetailModal({
   outfit,
   wardrobeItems = [],
   onClose,
+  onPreview,
   onEdit,
   onDelete,
   onToggleFavorite,
@@ -149,6 +150,30 @@ export default function OutfitDetailModal({
             </View>
 
             <View style={styles.divider} />
+
+            {/* Preview Complete Look Entry Point */}
+            {onPreview ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Preview look ${vm.name}`}
+                onPress={() => onPreview(outfit)}
+                style={({ pressed }) => [
+                  styles.previewActionCard,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <View style={styles.previewActionCopy}>
+                  <Text style={styles.previewActionEyebrow}>
+                    EDITORIAL PREVIEW
+                  </Text>
+                  <Text style={styles.previewActionTitle}>Preview Look</Text>
+                  <Text style={styles.previewActionSub}>
+                    View this outfit arranged by styling layer and color story.
+                  </Text>
+                </View>
+                <Text style={styles.previewActionArrow}>→</Text>
+              </Pressable>
+            ) : null}
 
             {/* Missing Garment Warning */}
             {vm.missingCount > 0 ? (
@@ -390,6 +415,43 @@ const styles = StyleSheet.create({
     width: '100%',
     height: StyleSheet.hairlineWidth,
     backgroundColor: COLORS.sand,
+  },
+  previewActionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.espresso,
+    backgroundColor: COLORS.cardSurface,
+  },
+  previewActionCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  previewActionEyebrow: {
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 1.8,
+    color: COLORS.burgundy,
+  },
+  previewActionTitle: {
+    fontFamily: SERIF_FONT,
+    fontSize: 17,
+    color: COLORS.charcoal,
+  },
+  previewActionSub: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.espressoMuted,
+  },
+  previewActionArrow: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.espresso,
   },
   warningBanner: {
     padding: 12,
