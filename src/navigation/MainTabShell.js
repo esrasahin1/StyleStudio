@@ -23,16 +23,28 @@ import ProfileScreen from '../screens/ProfileScreen';
 import SeasonalPalettesScreen from '../screens/SeasonalPalettesScreen';
 import StyleDetailScreen from '../screens/StyleDetailScreen';
 import TryDifferentColorsScreen from '../screens/TryDifferentColorsScreen';
-import { executeSafeExperimentDeletion } from '../services/imageProcessing/localMediaStore';
+import {
+  executeSafeExperimentDeletion,
+  executeSafeWardrobeDeletion,
+} from '../services/imageProcessing/localMediaStore';
 import {
   loadJson,
+  loadWardrobeItems,
   normalizeColorSignature,
   sanitizePersonalColorProfile,
   sanitizeRecolorExperiments,
   sanitizeSavedColorMatches,
+  sanitizeWardrobeItems,
   saveJson,
+  saveWardrobeItems,
   STORAGE_KEYS,
 } from '../utils/localStorage';
+import {
+  createWardrobeItem,
+  toggleWardrobeItemFavorite,
+  updateWardrobeItem,
+} from '../utils/wardrobeModel';
+import { buildReplacedWardrobeAssetTarget } from '../utils/wardrobeFormHelper';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -142,11 +154,18 @@ export default function MainTabShell({
   const [savedColorMatches, setSavedColorMatches] = useState([]);
   const [personalColorProfile, setPersonalColorProfile] = useState(null);
   const [savedRecolorExperiments, setSavedRecolorExperiments] = useState([]);
+  const [wardrobeItems, setWardrobeItems] = useState([]);
+  const savedRecolorExperimentsRef = useRef([]);
+  const wardrobeItemsRef = useRef([]);
+  const hasHydratedWardrobeRef = useRef(false);
   const writeQueueRef = useRef(Promise.resolve());
   const profileWriteQueueRef = useRef(Promise.resolve());
   const recolorWriteQueueRef = useRef(Promise.resolve());
+  const wardrobeWriteQueueRef = useRef(Promise.resolve());
   const deletedIdsRef = useRef(new Set());
   const deletedRecolorIdsRef = useRef(new Set());
+  const deletedWardrobeIdsRef = useRef(new Set());
+  const mutatedWardrobeIdsRef = useRef(new Set());
   const hasSavedProfileInSessionRef = useRef(false);
 
   const persistColorMatches = (nextEntries) => {
@@ -165,6 +184,12 @@ export default function MainTabShell({
     recolorWriteQueueRef.current = recolorWriteQueueRef.current.then(() =>
       saveJson(STORAGE_KEYS.RECOLOR_EXPERIMENTS, nextEntries)
     );
+  };
+
+  const persistWardrobeItems = (nextItems) => {
+    wardrobeWriteQueueRef.current = wardrobeWriteQueueRef.current
+      .then(() => saveWardrobeItems(nextItems))
+      .catch(() => false);
   };
 
   useEffect(() => {
@@ -221,6 +246,7 @@ export default function MainTabShell({
           (item) => !deletedRecolorIdsRef.current.has(item.id)
         );
         const merged = sanitizeRecolorExperiments([...current, ...filtered]);
+        savedRecolorExperimentsRef.current = merged;
         if (current.length > 0 || deletedRecolorIdsRef.current.size > 0) {
           persistRecolorExperiments(merged);
         }
@@ -228,9 +254,40 @@ export default function MainTabShell({
       });
     }
 
+    async function hydrateWardrobeItems() {
+      const restoredWardrobe = await loadWardrobeItems();
+      if (!isMounted) {
+        return;
+      }
+      const current = wardrobeItemsRef.current;
+      const currentIds = new Set(current.map((item) => item.id));
+      const filteredRestored = restoredWardrobe.filter(
+        (item) =>
+          !deletedWardrobeIdsRef.current.has(item.id) &&
+          !mutatedWardrobeIdsRef.current.has(item.id) &&
+          !currentIds.has(item.id)
+      );
+      const merged = sanitizeWardrobeItems([...current, ...filteredRestored]);
+      const hadPreHydrationMutations =
+        current.length > 0 ||
+        deletedWardrobeIdsRef.current.size > 0 ||
+        mutatedWardrobeIdsRef.current.size > 0;
+
+      wardrobeItemsRef.current = merged;
+      hasHydratedWardrobeRef.current = true;
+      deletedWardrobeIdsRef.current.clear();
+      mutatedWardrobeIdsRef.current.clear();
+
+      setWardrobeItems(merged);
+      if (hadPreHydrationMutations) {
+        persistWardrobeItems(merged);
+      }
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
+    hydrateWardrobeItems();
     return () => {
       isMounted = false;
     };
@@ -309,6 +366,7 @@ export default function MainTabShell({
     const cleanEntry = cleanList[0];
     setSavedRecolorExperiments((prev) => {
       const next = [cleanEntry, ...prev.filter((item) => item.id !== cleanEntry.id)];
+      savedRecolorExperimentsRef.current = next;
       persistRecolorExperiments(next);
       return next;
     });
@@ -319,12 +377,114 @@ export default function MainTabShell({
     setSavedRecolorExperiments((prev) => {
       const target = prev.find((item) => item.id === experimentId);
       if (target) {
-        executeSafeExperimentDeletion(target, prev);
+        executeSafeExperimentDeletion(target, prev, wardrobeItemsRef.current);
       }
       const next = prev.filter((item) => item.id !== experimentId);
+      savedRecolorExperimentsRef.current = next;
       persistRecolorExperiments(next);
       return next;
     });
+  };
+
+  const handleCreateWardrobeItem = (input) => {
+    const created = createWardrobeItem(input);
+    if (!created) {
+      return null;
+    }
+    if (!hasHydratedWardrobeRef.current) {
+      deletedWardrobeIdsRef.current.delete(created.id);
+      mutatedWardrobeIdsRef.current.add(created.id);
+    }
+    const prev = wardrobeItemsRef.current;
+    const next = [created, ...prev.filter((item) => item.id !== created.id)];
+    wardrobeItemsRef.current = next;
+    setWardrobeItems(next);
+    persistWardrobeItems(next);
+    return created;
+  };
+
+  const handleUpdateWardrobeItem = (itemId, patch) => {
+    if (typeof itemId !== 'string' || !itemId.trim()) {
+      return false;
+    }
+    const prev = wardrobeItemsRef.current;
+    const idx = prev.findIndex((item) => item.id === itemId);
+    if (idx === -1) {
+      return false;
+    }
+    const previousItem = prev[idx];
+    const updated = updateWardrobeItem(previousItem, patch);
+    if (!updated) {
+      return false;
+    }
+    if (!hasHydratedWardrobeRef.current) {
+      mutatedWardrobeIdsRef.current.add(itemId);
+    }
+    const next = [...prev];
+    next[idx] = updated;
+    wardrobeItemsRef.current = next;
+    setWardrobeItems(next);
+    persistWardrobeItems(next);
+
+    const replacedTarget = buildReplacedWardrobeAssetTarget(
+      previousItem,
+      updated
+    );
+    if (replacedTarget) {
+      executeSafeWardrobeDeletion(
+        replacedTarget,
+        next,
+        savedRecolorExperimentsRef.current
+      );
+    }
+
+    return true;
+  };
+
+  const handleDeleteWardrobeItem = (itemId) => {
+    if (typeof itemId !== 'string' || !itemId.trim()) {
+      return;
+    }
+    if (!hasHydratedWardrobeRef.current) {
+      deletedWardrobeIdsRef.current.add(itemId);
+      mutatedWardrobeIdsRef.current.delete(itemId);
+    }
+    const prev = wardrobeItemsRef.current;
+    const target = prev.find((item) => item.id === itemId);
+    if (target) {
+      executeSafeWardrobeDeletion(
+        target,
+        prev,
+        savedRecolorExperimentsRef.current
+      );
+    }
+    const next = prev.filter((item) => item.id !== itemId);
+    wardrobeItemsRef.current = next;
+    setWardrobeItems(next);
+    persistWardrobeItems(next);
+  };
+
+  const handleToggleWardrobeFavorite = (itemId) => {
+    if (typeof itemId !== 'string' || !itemId.trim()) {
+      return;
+    }
+    const prev = wardrobeItemsRef.current;
+    const idx = prev.findIndex((item) => item.id === itemId);
+    if (idx === -1) {
+      return;
+    }
+    const toggled = toggleWardrobeItemFavorite(prev[idx]);
+    if (!toggled) {
+      return;
+    }
+    if (!hasHydratedWardrobeRef.current) {
+      mutatedWardrobeIdsRef.current.add(itemId);
+    }
+    const next = [...prev];
+    next[idx] = toggled;
+    wardrobeItemsRef.current = next;
+    setWardrobeItems(next);
+    persistWardrobeItems(next);
   };
 
   const renderDiscoverStack = () => {
@@ -455,7 +615,15 @@ export default function MainTabShell({
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'wardrobe':
-        return <MyWardrobeScreen />;
+        return (
+          <MyWardrobeScreen
+            wardrobeItems={wardrobeItems}
+            onCreateWardrobeItem={handleCreateWardrobeItem}
+            onUpdateWardrobeItem={handleUpdateWardrobeItem}
+            onDeleteWardrobeItem={handleDeleteWardrobeItem}
+            onToggleWardrobeFavorite={handleToggleWardrobeFavorite}
+          />
+        );
       case 'studio':
         return (
           <OutfitStudioScreen

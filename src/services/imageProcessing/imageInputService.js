@@ -4,10 +4,19 @@
 import * as ImagePicker from 'expo-image-picker';
 import { createImageAssetRef, IMAGE_SOURCES } from './contracts';
 import {
+  generateWardrobeThumbnail,
   preprocessGarmentImage,
   validateImageCandidate,
+  WARDROBE_MAIN_JPEG_QUALITY,
+  WARDROBE_MAIN_MAX_DIMENSION,
 } from './imagePreprocessor';
-import { persistImmutableOriginal } from './localMediaStore';
+import {
+  cleanupTempFiles,
+  isPersistentDocumentUri,
+  persistImmutableOriginal,
+  persistWardrobeImage,
+  persistWardrobeThumbnail,
+} from './localMediaStore';
 
 function generateAssetId(prefix = 'asset') {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -100,11 +109,269 @@ export async function captureGarmentWithCamera() {
 }
 
 /**
- * Future My Wardrobe adapter: references the existing wardrobe image URI
- * directly without duplicating the original file on disk.
+ * Normalizes and persists a garment photo for My Wardrobe:
+ * - Normalizes EXIF orientation and encodes JPEG (max 1536px, quality 0.95)
+ * - Persists the normalized main image into Paths.document/.../wardrobe/
+ * - Generates a separate 480px (quality 0.82) thumbnail from the normalized main image
+ * - Cleans temporary cache files in finally and rolls back created persistent files on failure
+ * - Never deletes the caller's original source URI
  */
-export async function prepareWardrobeGarmentRef(wardrobeItem) {
-  if (!wardrobeItem || !wardrobeItem.originalUri) {
+export async function finalizeWardrobePhotoAsset(
+  pickedAsset,
+  source = IMAGE_SOURCES.GALLERY,
+  deps = {}
+) {
+  const validate = deps.validateImageCandidate || validateImageCandidate;
+  const preprocessMain = deps.preprocessGarmentImage || preprocessGarmentImage;
+  const buildThumb = deps.generateWardrobeThumbnail || generateWardrobeThumbnail;
+  const saveMain = deps.persistWardrobeImage || persistWardrobeImage;
+  const saveThumb = deps.persistWardrobeThumbnail || persistWardrobeThumbnail;
+  const checkPersistent =
+    deps.isPersistentDocumentUri || isPersistentDocumentUri;
+  const cleanup = deps.cleanupTempFiles || cleanupTempFiles;
+  const makeAssetId = deps.generateAssetId || generateAssetId;
+
+  if (!pickedAsset || typeof pickedAsset !== 'object') {
+    return {
+      status: 'error',
+      error: 'No image file was provided.',
+      warning: null,
+      asset: null,
+    };
+  }
+
+  const validation = validate({
+    uri: pickedAsset.uri,
+    width: pickedAsset.width,
+    height: pickedAsset.height,
+    mimeType: pickedAsset.mimeType,
+  });
+
+  if (!validation.valid) {
+    return {
+      status: 'error',
+      error: validation.error,
+      warning: null,
+      asset: null,
+    };
+  }
+
+  const sourceUri = pickedAsset.uri;
+  const tempCacheUris = [];
+  const createdPersistentUris = [];
+
+  try {
+    const assetId = makeAssetId('wardrobe');
+
+    // 1. Normalize EXIF + encode JPEG (max 1536px, quality 0.95)
+    const processedMain = await preprocessMain({
+      uri: sourceUri,
+      width: pickedAsset.width,
+      height: pickedAsset.height,
+      maxDimension: WARDROBE_MAIN_MAX_DIMENSION,
+      quality: WARDROBE_MAIN_JPEG_QUALITY,
+    });
+
+    if (
+      !processedMain ||
+      !processedMain.workingUri ||
+      !(processedMain.width > 0) ||
+      !(processedMain.height > 0)
+    ) {
+      throw new Error('Could not normalize the selected garment photo.');
+    }
+
+    if (processedMain.workingUri !== sourceUri) {
+      tempCacheUris.push(processedMain.workingUri);
+    }
+
+    // 2. Persist normalized JPEG into Paths.document/stylestudio/media/wardrobe/
+    const persistedMainUri = await saveMain(processedMain.workingUri, assetId);
+    if (!checkPersistent(persistedMainUri)) {
+      if (persistedMainUri && persistedMainUri !== sourceUri) {
+        createdPersistentUris.push(persistedMainUri);
+      }
+      throw new Error(
+        'Wardrobe image could not be stored in persistent document storage.'
+      );
+    }
+    createdPersistentUris.push(persistedMainUri);
+
+    // 3. Generate separate 480px (0.82) thumbnail from the normalized main JPEG.
+    //    Thumbnail failure never invalidates an otherwise valid main image.
+    let thumbnailUri = null;
+    let thumbnailWarning = null;
+    try {
+      const processedThumb = await buildThumb({
+        uri: persistedMainUri,
+        width: processedMain.width,
+        height: processedMain.height,
+      });
+
+      if (
+        processedThumb &&
+        processedThumb.workingUri &&
+        processedThumb.workingUri !== persistedMainUri &&
+        processedThumb.workingUri !== sourceUri
+      ) {
+        tempCacheUris.push(processedThumb.workingUri);
+      }
+
+      if (processedThumb && processedThumb.workingUri) {
+        const persistedThumbUri = await saveThumb(
+          processedThumb.workingUri,
+          assetId
+        );
+        if (checkPersistent(persistedThumbUri)) {
+          thumbnailUri = persistedThumbUri;
+          createdPersistentUris.push(persistedThumbUri);
+        } else {
+          if (
+            persistedThumbUri &&
+            persistedThumbUri !== persistedMainUri &&
+            persistedThumbUri !== sourceUri
+          ) {
+            tempCacheUris.push(persistedThumbUri);
+          }
+          thumbnailWarning =
+            'Thumbnail could not be saved persistently; using full image instead.';
+        }
+      } else {
+        thumbnailWarning =
+          'Thumbnail generation returned no file; using full image instead.';
+      }
+    } catch {
+      thumbnailUri = null;
+      thumbnailWarning =
+        'Thumbnail generation failed; full wardrobe image was saved safely.';
+    }
+
+    return {
+      status: 'ok',
+      error: null,
+      warning: thumbnailWarning,
+      asset: {
+        assetId,
+        imageUri: persistedMainUri,
+        thumbnailUri,
+        width: Math.round(processedMain.width),
+        height: Math.round(processedMain.height),
+        sourceType: source,
+        createdAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    // Roll back any persistent files created during this failed import.
+    // Never delete the caller's original sourceUri.
+    const rollbackUris = createdPersistentUris.filter(
+      (uri) => uri && uri !== sourceUri
+    );
+    if (rollbackUris.length > 0) {
+      cleanup(rollbackUris);
+    }
+    return {
+      status: 'error',
+      error:
+        err && err.message
+          ? err.message
+          : 'Could not import wardrobe photo. Please try again.',
+      warning: null,
+      asset: null,
+    };
+  } finally {
+    const safeTempUris = tempCacheUris.filter((uri) => uri && uri !== sourceUri);
+    if (safeTempUris.length > 0) {
+      cleanup(safeTempUris);
+    }
+  }
+}
+
+export async function importWardrobePhotoFromGallery(deps = {}) {
+  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!permission.granted) {
+    return {
+      status: 'denied',
+      error:
+        'Photo library permission is needed to add a garment photo to My Wardrobe. You can enable it in Settings.',
+      warning: null,
+      asset: null,
+    };
+  }
+
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsEditing: false,
+    quality: 1,
+    exif: false,
+  });
+
+  if (result.canceled || !result.assets || result.assets.length === 0) {
+    return { status: 'canceled', error: null, warning: null, asset: null };
+  }
+
+  return finalizeWardrobePhotoAsset(
+    result.assets[0],
+    IMAGE_SOURCES.GALLERY,
+    deps
+  );
+}
+
+export async function captureWardrobePhotoWithCamera(deps = {}) {
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) {
+    return {
+      status: 'denied',
+      error:
+        'Camera permission is needed to photograph a garment for My Wardrobe. You can enable it in Settings.',
+      warning: null,
+      asset: null,
+    };
+  }
+
+  const result = await ImagePicker.launchCameraAsync({
+    mediaTypes: ['images'],
+    allowsEditing: false,
+    quality: 1,
+    exif: false,
+  });
+
+  if (result.canceled || !result.assets || result.assets.length === 0) {
+    return { status: 'canceled', error: null, warning: null, asset: null };
+  }
+
+  return finalizeWardrobePhotoAsset(
+    result.assets[0],
+    IMAGE_SOURCES.CAMERA,
+    deps
+  );
+}
+
+/**
+ * Imports an existing local image URI (for example, a saved recolor result)
+ * into persistent My Wardrobe storage without modifying or deleting the source.
+ */
+export async function importWardrobePhotoFromUri(
+  { uri, width, height, mimeType, source = IMAGE_SOURCES.GALLERY } = {},
+  deps = {}
+) {
+  return finalizeWardrobePhotoAsset(
+    { uri, width, height, mimeType },
+    source,
+    deps
+  );
+}
+
+/**
+ * My Wardrobe adapter for Try Different Colors: references the existing
+ * wardrobe image URI directly without duplicating the original file on disk.
+ * Uses wardrobeItem.imageUri (Phase 1 model) with originalUri fallback.
+ */
+export async function prepareWardrobeGarmentRef(wardrobeItem, deps = {}) {
+  const preprocess = deps.preprocessGarmentImage || preprocessGarmentImage;
+  const sourceUri =
+    wardrobeItem && (wardrobeItem.imageUri || wardrobeItem.originalUri);
+
+  if (!wardrobeItem || !sourceUri) {
     return {
       status: 'error',
       error: 'Selected wardrobe item does not have a valid image.',
@@ -112,15 +379,15 @@ export async function prepareWardrobeGarmentRef(wardrobeItem) {
     };
   }
 
-  const processed = await preprocessGarmentImage({
-    uri: wardrobeItem.originalUri,
+  const processed = await preprocess({
+    uri: sourceUri,
     width: wardrobeItem.width,
     height: wardrobeItem.height,
   });
 
   const asset = createImageAssetRef({
     id: wardrobeItem.assetId || `wardrobe-${wardrobeItem.id}`,
-    originalUri: wardrobeItem.originalUri,
+    originalUri: sourceUri,
     workingUri: processed.workingUri,
     width: processed.width,
     height: processed.height,

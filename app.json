@@ -9,8 +9,8 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "StyleStudio uses the camera only when you choose to take a clothing photo to preview alternative colors locally on your device.",
-        "NSPhotoLibraryUsageDescription": "StyleStudio accesses your photo library only when you choose a clothing photo to preview alternative colors locally on your device."
+        "NSCameraUsageDescription": "StyleStudio uses the camera only when you choose to photograph a garment to catalog it in My Wardrobe or preview alternative colors locally on your device.",
+        "NSPhotoLibraryUsageDescription": "StyleStudio accesses your photo library only when you choose a clothing photo to catalog it in My Wardrobe or preview alternative colors locally on your device."
       }
     },
     "android": {

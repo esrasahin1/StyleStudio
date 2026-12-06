@@ -10,6 +10,10 @@ import {
 
 export const WORKING_IMAGE_MAX_DIMENSION = 1536;
 export const WORKING_IMAGE_JPEG_QUALITY = 0.95;
+export const WARDROBE_MAIN_MAX_DIMENSION = WORKING_IMAGE_MAX_DIMENSION;
+export const WARDROBE_MAIN_JPEG_QUALITY = WORKING_IMAGE_JPEG_QUALITY;
+export const WARDROBE_THUMBNAIL_MAX_DIMENSION = 480;
+export const WARDROBE_THUMBNAIL_JPEG_QUALITY = 0.82;
 
 export function validateImageCandidate({ uri, width, height, mimeType }) {
   if (!uri || typeof uri !== 'string') {
@@ -79,22 +83,33 @@ export function computeWorkingDimensions(
 
 /**
  * Normalizes EXIF orientation and creates a separate high-quality JPEG working copy
- * with a maximum longest edge of 1536px (JPEG 0.95) using Expo SDK 58 ImageIO
+ * (default: max longest edge = 1536px, JPEG 0.95) using Expo SDK 58 ImageIO
  * downsampling (maxWidth / maxHeight). Original file is never modified.
  */
-export async function preprocessGarmentImage({ uri, width, height }) {
-  const target = computeWorkingDimensions(
-    width,
-    height,
-    WORKING_IMAGE_MAX_DIMENSION
-  );
+export async function preprocessGarmentImage({
+  uri,
+  width,
+  height,
+  maxDimension = WORKING_IMAGE_MAX_DIMENSION,
+  quality = WORKING_IMAGE_JPEG_QUALITY,
+}) {
+  const effectiveMaxEdge =
+    typeof maxDimension === 'number' && Number.isFinite(maxDimension) && maxDimension > 0
+      ? Math.round(maxDimension)
+      : WORKING_IMAGE_MAX_DIMENSION;
+  const effectiveQuality =
+    typeof quality === 'number' && Number.isFinite(quality) && quality > 0 && quality <= 1
+      ? quality
+      : WORKING_IMAGE_JPEG_QUALITY;
+
+  const target = computeWorkingDimensions(width, height, effectiveMaxEdge);
   const needsDownsample =
-    !width || !height || Math.max(width, height) > WORKING_IMAGE_MAX_DIMENSION;
+    !width || !height || Math.max(width, height) > effectiveMaxEdge;
 
   const context = needsDownsample
     ? ImageManipulator.manipulate(uri, {
-        maxWidth: WORKING_IMAGE_MAX_DIMENSION,
-        maxHeight: WORKING_IMAGE_MAX_DIMENSION,
+        maxWidth: effectiveMaxEdge,
+        maxHeight: effectiveMaxEdge,
       })
     : ImageManipulator.manipulate(uri);
 
@@ -102,15 +117,12 @@ export async function preprocessGarmentImage({ uri, width, height }) {
   let actualW = imageRef.width || 0;
   let actualH = imageRef.height || 0;
 
-  // Fallback for platform-specific cases where decoded dimensions still exceed 1536px
-  if (
-    actualW > WORKING_IMAGE_MAX_DIMENSION ||
-    actualH > WORKING_IMAGE_MAX_DIMENSION
-  ) {
+  // Fallback for platform-specific cases where decoded dimensions still exceed target max edge
+  if (actualW > effectiveMaxEdge || actualH > effectiveMaxEdge) {
     const fallbackTarget = computeWorkingDimensions(
       actualW,
       actualH,
-      WORKING_IMAGE_MAX_DIMENSION
+      effectiveMaxEdge
     );
     const fallbackContext = ImageManipulator.manipulate(imageRef);
     if (actualW >= actualH) {
@@ -125,7 +137,7 @@ export async function preprocessGarmentImage({ uri, width, height }) {
 
   const saved = await imageRef.saveAsync({
     format: SaveFormat.JPEG,
-    compress: WORKING_IMAGE_JPEG_QUALITY,
+    compress: effectiveQuality,
   });
 
   return {
@@ -133,4 +145,18 @@ export async function preprocessGarmentImage({ uri, width, height }) {
     width: saved.width || actualW || target.width || 0,
     height: saved.height || actualH || target.height || 0,
   };
+}
+
+/**
+ * Generates a lightweight JPEG thumbnail (max 480px, quality 0.82) from an
+ * already-normalized wardrobe JPEG without modifying or degrading the main file.
+ */
+export async function generateWardrobeThumbnail({ uri, width, height }) {
+  return preprocessGarmentImage({
+    uri,
+    width,
+    height,
+    maxDimension: WARDROBE_THUMBNAIL_MAX_DIMENSION,
+    quality: WARDROBE_THUMBNAIL_JPEG_QUALITY,
+  });
 }

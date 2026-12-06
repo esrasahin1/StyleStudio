@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
 
 export const STORAGE_KEYS = {
   SAVED_COLOR_MATCHES: '@stylestudio/savedColorMatches',
   PERSONAL_COLOR_PROFILE: '@stylestudio/personalColorProfile',
   RECOLOR_EXPERIMENTS: '@stylestudio/recolorExperiments',
+  WARDROBE_ITEMS: '@stylestudio/wardrobeItems',
 };
 
 /**
@@ -330,4 +332,42 @@ export function sanitizeRecolorExperiments(raw) {
   }
 
   return clean;
+}
+
+/**
+ * Validates and sanitizes persisted My Wardrobe items.
+ * Drops malformed entries, deduplicates by stable ID, and rejects any
+ * embedded base64/data URIs so AsyncStorage never holds image binaries.
+ */
+export function sanitizeWardrobeItems(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const seenIds = new Set();
+  const clean = [];
+
+  for (const entry of raw) {
+    const result = validateAndNormalizeWardrobeItem(entry, {
+      allowGenerateId: false,
+      defaultTimestamps: false,
+    });
+    if (!result.valid || !result.item || seenIds.has(result.item.id)) {
+      continue;
+    }
+    seenIds.add(result.item.id);
+    clean.push(result.item);
+  }
+
+  return clean;
+}
+
+export async function loadWardrobeItems(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.WARDROBE_ITEMS, [], storage);
+  return sanitizeWardrobeItems(stored);
+}
+
+export async function saveWardrobeItems(items, storage = AsyncStorage) {
+  const clean = sanitizeWardrobeItems(items);
+  return saveJson(STORAGE_KEYS.WARDROBE_ITEMS, clean, storage);
 }
