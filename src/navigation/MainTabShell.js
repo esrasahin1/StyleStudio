@@ -29,16 +29,24 @@ import {
 } from '../services/imageProcessing/localMediaStore';
 import {
   loadJson,
+  loadSavedOutfits,
   loadWardrobeItems,
   normalizeColorSignature,
   sanitizePersonalColorProfile,
   sanitizeRecolorExperiments,
   sanitizeSavedColorMatches,
+  sanitizeSavedOutfits,
   sanitizeWardrobeItems,
   saveJson,
+  saveSavedOutfits,
   saveWardrobeItems,
   STORAGE_KEYS,
 } from '../utils/localStorage';
+import {
+  createOutfit,
+  toggleOutfitFavorite,
+  updateOutfit,
+} from '../utils/outfitModel';
 import {
   createWardrobeItem,
   toggleWardrobeItemFavorite,
@@ -155,17 +163,23 @@ export default function MainTabShell({
   const [personalColorProfile, setPersonalColorProfile] = useState(null);
   const [savedRecolorExperiments, setSavedRecolorExperiments] = useState([]);
   const [wardrobeItems, setWardrobeItems] = useState([]);
+  const [savedOutfits, setSavedOutfits] = useState([]);
   const savedRecolorExperimentsRef = useRef([]);
   const wardrobeItemsRef = useRef([]);
+  const savedOutfitsRef = useRef([]);
   const hasHydratedWardrobeRef = useRef(false);
+  const hasHydratedOutfitsRef = useRef(false);
   const writeQueueRef = useRef(Promise.resolve());
   const profileWriteQueueRef = useRef(Promise.resolve());
   const recolorWriteQueueRef = useRef(Promise.resolve());
   const wardrobeWriteQueueRef = useRef(Promise.resolve());
+  const outfitsWriteQueueRef = useRef(Promise.resolve());
   const deletedIdsRef = useRef(new Set());
   const deletedRecolorIdsRef = useRef(new Set());
   const deletedWardrobeIdsRef = useRef(new Set());
   const mutatedWardrobeIdsRef = useRef(new Set());
+  const deletedOutfitIdsRef = useRef(new Set());
+  const mutatedOutfitIdsRef = useRef(new Set());
   const hasSavedProfileInSessionRef = useRef(false);
 
   const persistColorMatches = (nextEntries) => {
@@ -189,6 +203,12 @@ export default function MainTabShell({
   const persistWardrobeItems = (nextItems) => {
     wardrobeWriteQueueRef.current = wardrobeWriteQueueRef.current
       .then(() => saveWardrobeItems(nextItems))
+      .catch(() => false);
+  };
+
+  const persistSavedOutfits = (nextOutfits) => {
+    outfitsWriteQueueRef.current = outfitsWriteQueueRef.current
+      .then(() => saveSavedOutfits(nextOutfits))
       .catch(() => false);
   };
 
@@ -284,10 +304,41 @@ export default function MainTabShell({
       }
     }
 
+    async function hydrateSavedOutfits() {
+      const restoredOutfits = await loadSavedOutfits();
+      if (!isMounted) {
+        return;
+      }
+      const current = savedOutfitsRef.current;
+      const currentIds = new Set(current.map((item) => item.id));
+      const filteredRestored = restoredOutfits.filter(
+        (item) =>
+          !deletedOutfitIdsRef.current.has(item.id) &&
+          !mutatedOutfitIdsRef.current.has(item.id) &&
+          !currentIds.has(item.id)
+      );
+      const merged = sanitizeSavedOutfits([...current, ...filteredRestored]);
+      const hadPreHydrationMutations =
+        current.length > 0 ||
+        deletedOutfitIdsRef.current.size > 0 ||
+        mutatedOutfitIdsRef.current.size > 0;
+
+      savedOutfitsRef.current = merged;
+      hasHydratedOutfitsRef.current = true;
+      deletedOutfitIdsRef.current.clear();
+      mutatedOutfitIdsRef.current.clear();
+
+      setSavedOutfits(merged);
+      if (hadPreHydrationMutations) {
+        persistSavedOutfits(merged);
+      }
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
     hydrateWardrobeItems();
+    hydrateSavedOutfits();
     return () => {
       isMounted = false;
     };
@@ -487,6 +538,85 @@ export default function MainTabShell({
     persistWardrobeItems(next);
   };
 
+  const handleCreateOutfit = (input) => {
+    const created = createOutfit(input);
+    if (!created) {
+      return null;
+    }
+    if (!hasHydratedOutfitsRef.current) {
+      deletedOutfitIdsRef.current.delete(created.id);
+      mutatedOutfitIdsRef.current.add(created.id);
+    }
+    const prev = savedOutfitsRef.current;
+    const next = [created, ...prev.filter((item) => item.id !== created.id)];
+    savedOutfitsRef.current = next;
+    setSavedOutfits(next);
+    persistSavedOutfits(next);
+    return created;
+  };
+
+  const handleUpdateOutfit = (outfitId, patch) => {
+    if (typeof outfitId !== 'string' || !outfitId.trim()) {
+      return false;
+    }
+    const prev = savedOutfitsRef.current;
+    const idx = prev.findIndex((item) => item.id === outfitId);
+    if (idx === -1) {
+      return false;
+    }
+    const updated = updateOutfit(prev[idx], patch);
+    if (!updated) {
+      return false;
+    }
+    if (!hasHydratedOutfitsRef.current) {
+      mutatedOutfitIdsRef.current.add(outfitId);
+    }
+    const next = [...prev];
+    next[idx] = updated;
+    savedOutfitsRef.current = next;
+    setSavedOutfits(next);
+    persistSavedOutfits(next);
+    return true;
+  };
+
+  const handleDeleteOutfit = (outfitId) => {
+    if (typeof outfitId !== 'string' || !outfitId.trim()) {
+      return;
+    }
+    if (!hasHydratedOutfitsRef.current) {
+      deletedOutfitIdsRef.current.add(outfitId);
+      mutatedOutfitIdsRef.current.delete(outfitId);
+    }
+    const prev = savedOutfitsRef.current;
+    const next = prev.filter((item) => item.id !== outfitId);
+    savedOutfitsRef.current = next;
+    setSavedOutfits(next);
+    persistSavedOutfits(next);
+  };
+
+  const handleToggleOutfitFavorite = (outfitId) => {
+    if (typeof outfitId !== 'string' || !outfitId.trim()) {
+      return;
+    }
+    const prev = savedOutfitsRef.current;
+    const idx = prev.findIndex((item) => item.id === outfitId);
+    if (idx === -1) {
+      return;
+    }
+    const toggled = toggleOutfitFavorite(prev[idx]);
+    if (!toggled) {
+      return;
+    }
+    if (!hasHydratedOutfitsRef.current) {
+      mutatedOutfitIdsRef.current.add(outfitId);
+    }
+    const next = [...prev];
+    next[idx] = toggled;
+    savedOutfitsRef.current = next;
+    setSavedOutfits(next);
+    persistSavedOutfits(next);
+  };
+
   const renderDiscoverStack = () => {
     if (discoverRoute.screen === 'styleDetail') {
       const returnToExplore = discoverRoute.from === 'exploreStyles';
@@ -629,6 +759,12 @@ export default function MainTabShell({
           <OutfitStudioScreen
             selectedStyle={selectedStudioStyle}
             onClearSelectedStyle={() => setSelectedStudioStyle(null)}
+            wardrobeItems={wardrobeItems}
+            savedOutfits={savedOutfits}
+            onCreateOutfit={handleCreateOutfit}
+            onUpdateOutfit={handleUpdateOutfit}
+            onDeleteOutfit={handleDeleteOutfit}
+            onToggleOutfitFavorite={handleToggleOutfitFavorite}
           />
         );
       case 'planner':

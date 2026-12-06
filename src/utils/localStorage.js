@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { validateAndNormalizeOutfit } from './outfitModel';
 import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
 
 export const STORAGE_KEYS = {
@@ -6,6 +7,7 @@ export const STORAGE_KEYS = {
   PERSONAL_COLOR_PROFILE: '@stylestudio/personalColorProfile',
   RECOLOR_EXPERIMENTS: '@stylestudio/recolorExperiments',
   WARDROBE_ITEMS: '@stylestudio/wardrobeItems',
+  SAVED_OUTFITS: '@stylestudio/savedOutfits',
 };
 
 /**
@@ -370,4 +372,42 @@ export async function loadWardrobeItems(storage = AsyncStorage) {
 export async function saveWardrobeItems(items, storage = AsyncStorage) {
   const clean = sanitizeWardrobeItems(items);
   return saveJson(STORAGE_KEYS.WARDROBE_ITEMS, clean, storage);
+}
+
+/**
+ * Validates and sanitizes persisted Outfit Studio records.
+ * Drops malformed entries, deduplicates by stable ID, and ensures no image
+ * binaries or file URIs are ever serialized in outfit metadata.
+ */
+export function sanitizeSavedOutfits(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const seenIds = new Set();
+  const clean = [];
+
+  for (const entry of raw) {
+    const result = validateAndNormalizeOutfit(entry, {
+      allowGenerateId: false,
+      defaultTimestamps: false,
+    });
+    if (!result.valid || !result.outfit || seenIds.has(result.outfit.id)) {
+      continue;
+    }
+    seenIds.add(result.outfit.id);
+    clean.push(result.outfit);
+  }
+
+  return clean;
+}
+
+export async function loadSavedOutfits(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.SAVED_OUTFITS, [], storage);
+  return sanitizeSavedOutfits(stored);
+}
+
+export async function saveSavedOutfits(outfits, storage = AsyncStorage) {
+  const clean = sanitizeSavedOutfits(outfits);
+  return saveJson(STORAGE_KEYS.SAVED_OUTFITS, clean, storage);
 }
