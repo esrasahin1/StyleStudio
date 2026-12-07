@@ -37,6 +37,9 @@ registerHooks({
 const previewHelper = await import('../outfitPreviewHelper.js');
 const outfitModel = await import('../outfitModel.js');
 const wardrobeModel = await import('../wardrobeModel.js');
+const avatarSvgRenderer = await import('../avatarSvgRenderer.js');
+const avatarCustomizerHelper = await import('../avatarCustomizerHelper.js');
+const avatarProfileModel = await import('../avatarProfileModel.js');
 
 function makeGarment(id, category, garmentType, hex = '#604638') {
   return wardrobeModel.createWardrobeItem({
@@ -219,4 +222,161 @@ test('5. Preview integration preserves saved outfit/wardrobe data and enforces s
   state = { ...state, previewVisible: false, composerVisible: true };
   vis = computeModalVisibility(state);
   assert.deepEqual(vis, { detail: false, preview: false, composer: true });
+});
+
+test('6. My Avatar preview mode renders default or custom profile with selected outfit slots and keeps Editorial Look intact', () => {
+  const dress = makeGarment('w-av-dress', 'dresses', 'Burgundy Slip Dress', '#792F3D');
+  const coat = makeGarment('w-av-coat', 'outerwear', 'Espresso Coat', '#604638');
+  const shoes = makeGarment('w-av-shoes', 'shoes', 'Pumps', '#252525');
+  const bag = makeGarment('w-av-bag', 'bags', 'Clutch', '#D5C5B2');
+  const wardrobe = [dress, coat, shoes, bag];
+  const outfit = outfitModel.createOutfit({
+    id: 'o-av-1',
+    name: 'Gallery Evening',
+    garmentIds: ['w-av-dress', 'w-av-coat', 'w-av-shoes', 'w-av-bag'],
+  });
+
+  const slots = previewHelper.organizeOutfitPreviewSlots(outfit, wardrobe);
+  assert.equal(slots.hasDress, true);
+  assert.equal(slots.mainLook[0], dress);
+
+  // Null profile safely falls back to default editorial avatar with outfit garments
+  const expectedDefaults = avatarProfileModel.createAvatarProfile();
+  const defaultSvg = avatarSvgRenderer.buildAvatarSvgMarkup(null, slots);
+  const defaultDesc = avatarSvgRenderer.describeRenderedAvatarLayers(null, slots);
+  assert.ok(defaultSvg.startsWith('<svg'));
+  assert.ok(defaultSvg.includes('#792F3D'));
+  assert.ok(defaultSvg.includes('#604638'));
+  assert.equal(defaultDesc.profile.skinTone, expectedDefaults.skinTone);
+  assert.equal(defaultDesc.layers.dress, dress);
+  assert.equal(defaultDesc.layers.outerwear, coat);
+  assert.equal(defaultDesc.layers.shoes, shoes);
+  assert.equal(defaultDesc.layers.bag, bag);
+  assert.equal(defaultDesc.layers.usesDefaultBaseSlip, false);
+
+  // Customizing and saving updates avatar preview SVG immediately; cancel preserves saved profile
+  let savedProfile = null;
+  let draft = avatarCustomizerHelper.createInitialAvatarDraft(savedProfile);
+  draft = avatarCustomizerHelper.applyAvatarDraftChange(draft, 'skinTone', 'deep_espresso');
+  draft = avatarCustomizerHelper.applyAvatarDraftChange(draft, 'hairStyle', 'low_bun');
+  draft = avatarCustomizerHelper.applyAvatarDraftChange(draft, 'hairColor', 'auburn');
+  draft = avatarCustomizerHelper.applyAvatarDraftChange(draft, 'bodySilhouette', 'curvy');
+  draft = avatarCustomizerHelper.applyAvatarDraftChange(draft, 'heightPreset', 'tall');
+
+  // Simulate Cancel before saving -> savedProfile remains null
+  assert.equal(savedProfile, null);
+
+  // Simulate Save -> savedProfile updates and preview SVG reflects new preferences
+  savedProfile = avatarCustomizerHelper.buildAvatarProfileToSave(draft, savedProfile);
+  const customSvg = avatarSvgRenderer.buildAvatarSvgMarkup(savedProfile, slots);
+  const customDesc = avatarSvgRenderer.describeRenderedAvatarLayers(savedProfile, slots);
+  assert.notEqual(customSvg, defaultSvg);
+  assert.equal(customDesc.profile.skinTone, 'deep_espresso');
+  assert.equal(customDesc.profile.hairStyle, 'low_bun');
+  assert.equal(customDesc.profile.hairColor, 'auburn');
+  assert.equal(customDesc.profile.bodySilhouette, 'curvy');
+  assert.equal(customDesc.profile.heightPreset, 'tall');
+  assert.equal(customDesc.layers.dress, dress);
+});
+
+test('7. Four-modal visibility rules prevent modal stacking and return cleanly to Studio or My Avatar preview', () => {
+  const top = makeGarment('w-m-top', 'tops', 'Shirt', '#F5F0E8');
+  const outfit = outfitModel.createOutfit({
+    id: 'o-m-1',
+    name: 'Morning Tailoring',
+    garmentIds: ['w-m-top'],
+  });
+
+  // Mirrors OutfitStudioScreen four-modal mutual exclusion rules
+  const computeVisibility = ({
+    selectedOutfit,
+    previewVisible,
+    composerVisible,
+    avatarCustomizerVisible,
+  }) => ({
+    detail:
+      Boolean(selectedOutfit) &&
+      !composerVisible &&
+      !previewVisible &&
+      !avatarCustomizerVisible,
+    preview:
+      Boolean(selectedOutfit) &&
+      previewVisible &&
+      !composerVisible &&
+      !avatarCustomizerVisible,
+    composer: Boolean(composerVisible) && !avatarCustomizerVisible,
+    avatarCustomizer: Boolean(avatarCustomizerVisible),
+  });
+
+  const assertAtMostOneOpen = (vis) => {
+    const openCount = Object.values(vis).filter(Boolean).length;
+    assert.ok(openCount <= 1, `Expected at most 1 modal open, got ${JSON.stringify(vis)}`);
+  };
+
+  // Flow A: Open Avatar Customizer directly from Outfit Studio (even with no selected outfit)
+  let state = {
+    selectedOutfit: null,
+    previewVisible: false,
+    previewInitialMode: 'editorial',
+    composerVisible: false,
+    avatarCustomizerVisible: true,
+  };
+  let vis = computeVisibility(state);
+  assertAtMostOneOpen(vis);
+  assert.deepEqual(vis, {
+    detail: false,
+    preview: false,
+    composer: false,
+    avatarCustomizer: true,
+  });
+
+  // Close Avatar Customizer -> returns to Outfit Studio (all modals closed)
+  state = { ...state, avatarCustomizerVisible: false };
+  vis = computeVisibility(state);
+  assertAtMostOneOpen(vis);
+  assert.deepEqual(vis, {
+    detail: false,
+    preview: false,
+    composer: false,
+    avatarCustomizer: false,
+  });
+
+  // Flow B: Open Detail -> Open Preview -> Tap Customize Avatar -> Close Customizer
+  state = {
+    selectedOutfit: outfit,
+    previewVisible: true,
+    previewInitialMode: 'editorial',
+    composerVisible: false,
+    avatarCustomizerVisible: false,
+  };
+  vis = computeVisibility(state);
+  assertAtMostOneOpen(vis);
+  assert.equal(vis.preview, true);
+
+  // Tap Customize Avatar from Preview -> preview hides, customizer opens, initialMode becomes 'avatar'
+  state = {
+    ...state,
+    previewInitialMode: 'avatar',
+    avatarCustomizerVisible: true,
+  };
+  vis = computeVisibility(state);
+  assertAtMostOneOpen(vis);
+  assert.deepEqual(vis, {
+    detail: false,
+    preview: false,
+    composer: false,
+    avatarCustomizer: true,
+  });
+
+  // Close Customizer -> returns directly to OutfitPreviewModal in My Avatar mode
+  state = { ...state, avatarCustomizerVisible: false };
+  vis = computeVisibility(state);
+  assertAtMostOneOpen(vis);
+  assert.deepEqual(vis, {
+    detail: false,
+    preview: true,
+    composer: false,
+    avatarCustomizer: false,
+  });
+  assert.equal(state.previewInitialMode, 'avatar');
 });

@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import AvatarCustomizerModal from '../components/AvatarCustomizerModal';
 import OutfitCard from '../components/OutfitCard';
 import OutfitComposerModal from '../components/OutfitComposerModal';
 import OutfitDetailModal from '../components/OutfitDetailModal';
@@ -17,6 +18,7 @@ import {
   OUTFIT_SORT_OPTIONS,
   sortOutfits,
 } from '../utils/outfitModel';
+import { organizeOutfitPreviewSlots } from '../utils/outfitPreviewHelper';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -48,6 +50,8 @@ export default function OutfitStudioScreen({
   onClearSelectedStyle,
   wardrobeItems = [],
   savedOutfits = [],
+  avatarProfile = null,
+  onSaveAvatarProfile,
   onCreateOutfit,
   onUpdateOutfit,
   onDeleteOutfit,
@@ -58,6 +62,8 @@ export default function OutfitStudioScreen({
   const [sortBy, setSortBy] = useState(OUTFIT_SORT_OPTIONS.NEWEST);
   const [selectedOutfitId, setSelectedOutfitId] = useState(null);
   const [previewVisible, setPreviewVisible] = useState(false);
+  const [previewInitialMode, setPreviewInitialMode] = useState('editorial');
+  const [avatarCustomizerVisible, setAvatarCustomizerVisible] = useState(false);
   const [composerVisible, setComposerVisible] = useState(false);
   const [editingOutfit, setEditingOutfit] = useState(null);
 
@@ -68,6 +74,14 @@ export default function OutfitStudioScreen({
           null
         : null,
     [savedOutfits, selectedOutfitId]
+  );
+
+  const customizerOutfitSlots = useMemo(
+    () =>
+      avatarCustomizerVisible && previewVisible && selectedOutfit
+        ? organizeOutfitPreviewSlots(selectedOutfit, wardrobeItems)
+        : null,
+    [avatarCustomizerVisible, previewVisible, selectedOutfit, wardrobeItems]
   );
 
   const totalCount = savedOutfits.length;
@@ -96,6 +110,7 @@ export default function OutfitStudioScreen({
   };
 
   const handleOpenCreate = () => {
+    setAvatarCustomizerVisible(false);
     setPreviewVisible(false);
     setSelectedOutfitId(null);
     setEditingOutfit(null);
@@ -116,6 +131,7 @@ export default function OutfitStudioScreen({
 
   const handleSelectOutfit = (outfit) => {
     if (outfit && outfit.id) {
+      setAvatarCustomizerVisible(false);
       setPreviewVisible(false);
       setSelectedOutfitId(outfit.id);
     }
@@ -125,18 +141,38 @@ export default function OutfitStudioScreen({
     if (!outfit || !outfit.id) {
       return;
     }
+    setAvatarCustomizerVisible(false);
+    setPreviewInitialMode('editorial');
     setSelectedOutfitId(outfit.id);
     setPreviewVisible(true);
   };
 
   const handleClosePreview = () => {
     setPreviewVisible(false);
+    setPreviewInitialMode('editorial');
+  };
+
+  const handleOpenAvatarFromStudio = () => {
+    setPreviewVisible(false);
+    setComposerVisible(false);
+    setPreviewInitialMode('editorial');
+    setAvatarCustomizerVisible(true);
+  };
+
+  const handleOpenAvatarFromPreview = () => {
+    setPreviewInitialMode('avatar');
+    setAvatarCustomizerVisible(true);
+  };
+
+  const handleCloseAvatarCustomizer = () => {
+    setAvatarCustomizerVisible(false);
   };
 
   const handleEditFromDetail = (outfit) => {
     if (!outfit) {
       return;
     }
+    setAvatarCustomizerVisible(false);
     setPreviewVisible(false);
     setEditingOutfit(outfit);
     setComposerVisible(true);
@@ -148,6 +184,7 @@ export default function OutfitStudioScreen({
     }
     const result = onDeleteOutfit(outfitId);
     if (result !== false) {
+      setAvatarCustomizerVisible(false);
       setPreviewVisible(false);
       setSelectedOutfitId(null);
     }
@@ -236,6 +273,33 @@ export default function OutfitStudioScreen({
           </Pressable>
         </View>
       ) : null}
+
+      {/* My Avatar Editorial Entry Card (always discoverable) */}
+      <View style={styles.avatarEntryCard}>
+        <View style={styles.avatarEntryCopy}>
+          <Text style={styles.avatarEntryEyebrow}>MY AVATAR · 2D EDITORIAL</Text>
+          <Text style={styles.avatarEntryBody}>
+            {avatarProfile
+              ? 'Preview saved looks on your personalized 2D fashion avatar.'
+              : 'Create a stylized 2D fashion avatar for your outfit previews.'}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            avatarProfile ? 'Customize Avatar' : 'Create My Avatar'
+          }
+          onPress={handleOpenAvatarFromStudio}
+          style={({ pressed }) => [
+            styles.avatarEntryBtn,
+            pressed && styles.chipPressed,
+          ]}
+        >
+          <Text style={styles.avatarEntryBtnText}>
+            {avatarProfile ? 'Customize Avatar' : 'Create My Avatar'}
+          </Text>
+        </Pressable>
+      </View>
 
       <View style={styles.divider} />
 
@@ -434,10 +498,16 @@ export default function OutfitStudioScreen({
       />
 
       <OutfitDetailModal
-        visible={Boolean(selectedOutfit) && !composerVisible && !previewVisible}
+        visible={
+          Boolean(selectedOutfit) &&
+          !composerVisible &&
+          !previewVisible &&
+          !avatarCustomizerVisible
+        }
         outfit={selectedOutfit}
         wardrobeItems={wardrobeItems}
         onClose={() => {
+          setAvatarCustomizerVisible(false);
           setPreviewVisible(false);
           setSelectedOutfitId(null);
         }}
@@ -448,19 +518,35 @@ export default function OutfitStudioScreen({
       />
 
       <OutfitPreviewModal
-        visible={Boolean(selectedOutfit) && previewVisible && !composerVisible}
+        visible={
+          Boolean(selectedOutfit) &&
+          previewVisible &&
+          !composerVisible &&
+          !avatarCustomizerVisible
+        }
         outfit={selectedOutfit}
         wardrobeItems={wardrobeItems}
+        avatarProfile={avatarProfile}
+        initialMode={previewInitialMode}
+        onCustomizeAvatar={handleOpenAvatarFromPreview}
         onClose={handleClosePreview}
       />
 
       <OutfitComposerModal
-        visible={composerVisible}
+        visible={composerVisible && !avatarCustomizerVisible}
         initialOutfit={editingOutfit}
         selectedStyle={editingOutfit ? null : selectedStyle}
         wardrobeItems={wardrobeItems}
         onClose={handleCloseComposer}
         onSubmit={handleSubmitComposer}
+      />
+
+      <AvatarCustomizerModal
+        visible={avatarCustomizerVisible}
+        avatarProfile={avatarProfile}
+        outfitSlots={customizerOutfitSlots}
+        onClose={handleCloseAvatarCustomizer}
+        onSaveAvatarProfile={onSaveAvatarProfile}
       />
     </View>
   );
@@ -582,6 +668,50 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.burgundy,
     letterSpacing: 0.2,
+  },
+  avatarEntryCard: {
+    marginTop: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.cardSurface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  avatarEntryCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  avatarEntryEyebrow: {
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 1.7,
+    color: COLORS.burgundy,
+  },
+  avatarEntryBody: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.espresso,
+  },
+  avatarEntryBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: COLORS.espresso,
+    backgroundColor: COLORS.ivory,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarEntryBtnText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+    color: COLORS.espresso,
   },
   divider: {
     width: '100%',

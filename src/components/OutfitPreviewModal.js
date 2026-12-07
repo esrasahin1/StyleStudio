@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Modal,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {
@@ -18,6 +19,7 @@ import {
   organizeOutfitPreviewSlots,
 } from '../utils/outfitPreviewHelper';
 import { getGarmentDisplayTitle } from '../utils/wardrobeModel';
+import AvatarCanvasView from './AvatarCanvasView';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -121,8 +123,24 @@ export default function OutfitPreviewModal({
   visible,
   outfit,
   wardrobeItems = [],
+  avatarProfile = null,
+  initialMode = 'editorial',
+  onCustomizeAvatar,
   onClose,
 }) {
+  const { height: screenHeight } = useWindowDimensions();
+  const avatarHeight = screenHeight < 740 ? 310 : 376;
+
+  const [activeMode, setActiveMode] = useState(
+    initialMode === 'avatar' ? 'avatar' : 'editorial'
+  );
+
+  useEffect(() => {
+    if (visible) {
+      setActiveMode(initialMode === 'avatar' ? 'avatar' : 'editorial');
+    }
+  }, [visible, initialMode]);
+
   const slots = useMemo(
     () => organizeOutfitPreviewSlots(outfit, wardrobeItems),
     [outfit, wardrobeItems]
@@ -188,30 +206,79 @@ export default function OutfitPreviewModal({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.container}>
-            {/* Honest Mode Bar: Editorial Look (Active), My Avatar (Coming Next), My Photo (Coming Later) */}
+            {/* Honest Mode Bar: Editorial Look, My Avatar (2D), My Photo (Coming Later) */}
             <View style={styles.modeSection}>
               <View style={styles.modeBar}>
-                <View
+                <Pressable
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: true }}
-                  style={[styles.modeTab, styles.modeTabActive]}
+                  accessibilityState={{ selected: activeMode === 'editorial' }}
+                  accessibilityLabel="Editorial Look mode"
+                  onPress={() => setActiveMode('editorial')}
+                  style={({ pressed }) => [
+                    styles.modeTab,
+                    activeMode === 'editorial'
+                      ? styles.modeTabActive
+                      : styles.modeTabInactive,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={styles.modeTabTitleActive}>Editorial Look</Text>
-                  <Text style={styles.modeTabSubActive}>ACTIVE</Text>
-                </View>
+                  <Text
+                    style={
+                      activeMode === 'editorial'
+                        ? styles.modeTabTitleActive
+                        : styles.modeTabTitleInactive
+                    }
+                  >
+                    Editorial Look
+                  </Text>
+                  <Text
+                    style={
+                      activeMode === 'editorial'
+                        ? styles.modeTabSubActive
+                        : styles.modeTabSubInactive
+                    }
+                  >
+                    LOOKBOOK
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeMode === 'avatar' }}
+                  accessibilityLabel="My Avatar 2D preview mode"
+                  onPress={() => setActiveMode('avatar')}
+                  style={({ pressed }) => [
+                    styles.modeTab,
+                    activeMode === 'avatar'
+                      ? styles.modeTabActive
+                      : styles.modeTabInactive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text
+                    style={
+                      activeMode === 'avatar'
+                        ? styles.modeTabTitleActive
+                        : styles.modeTabTitleInactive
+                    }
+                  >
+                    My Avatar
+                  </Text>
+                  <Text
+                    style={
+                      activeMode === 'avatar'
+                        ? styles.modeTabSubActive
+                        : styles.modeTabSubInactive
+                    }
+                  >
+                    2D AVATAR
+                  </Text>
+                </Pressable>
 
                 <View
                   accessibilityRole="tab"
                   accessibilityState={{ disabled: true, selected: false }}
-                  style={[styles.modeTab, styles.modeTabDisabled]}
-                >
-                  <Text style={styles.modeTabTitleDisabled}>My Avatar</Text>
-                  <Text style={styles.modeTabSubDisabled}>COMING NEXT</Text>
-                </View>
-
-                <View
-                  accessibilityRole="tab"
-                  accessibilityState={{ disabled: true, selected: false }}
+                  accessibilityLabel="My Photo AI Try-On coming later"
                   style={[styles.modeTab, styles.modeTabDisabled]}
                 >
                   <Text style={styles.modeTabTitleDisabled}>My Photo</Text>
@@ -220,9 +287,9 @@ export default function OutfitPreviewModal({
               </View>
 
               <Text style={styles.modeCaption}>
-                Editorial Look arranges your real wardrobe photos into a
-                structured lookbook. Customizable 2D Avatar is planned next; AI
-                Photo Try-On is planned for a later phase.
+                {activeMode === 'avatar'
+                  ? "A stylized 2D illustration using your outfit's colors and silhouettes. Not AI photo fitting."
+                  : 'Editorial Look arranges your real wardrobe photos into a structured lookbook. Switch to My Avatar for a 2D illustration preview.'}
               </Text>
             </View>
 
@@ -248,8 +315,134 @@ export default function OutfitPreviewModal({
               </View>
             ) : null}
 
-            {/* Empty State when no garments resolve */}
-            {slots.isEmpty ? (
+            {/* Empty State when no garments resolve (Editorial mode) */}
+            {activeMode === 'avatar' ? (
+              <>
+                <View style={styles.avatarStageCard}>
+                  <View style={styles.avatarStageHeader}>
+                    <Text style={styles.avatarStageTag}>
+                      2D EDITORIAL AVATAR PREVIEW
+                    </Text>
+                    {onCustomizeAvatar ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Customize Avatar"
+                        onPress={onCustomizeAvatar}
+                        hitSlop={8}
+                        style={({ pressed }) => [
+                          styles.customizeAvatarBtn,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text style={styles.customizeAvatarText}>
+                          Customize Avatar
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <AvatarCanvasView
+                    avatarProfile={avatarProfile}
+                    outfitSlots={slots}
+                    height={avatarHeight}
+                  />
+
+                  <Text style={styles.avatarHonestNote}>
+                    A stylized 2D illustration using your outfit's colors and
+                    silhouettes. Not AI photo fitting.
+                  </Text>
+                </View>
+
+                {slots.isEmpty ? (
+                  <View style={styles.emptyCard}>
+                    <Text style={styles.emptyHeading}>
+                      No Garments Available to Style
+                    </Text>
+                    <Text style={styles.emptyBody}>
+                      Showing your base avatar. Edit this outfit to select
+                      current pieces from My Wardrobe.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.section}>
+                    <Text style={styles.sectionLabel}>
+                      PAIRED WARDROBE PIECES ({slots.resolvedItems.length})
+                    </Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.wornStrip}
+                    >
+                      {slots.resolvedItems.map((item) => {
+                        const uri = item.thumbnailUri || item.imageUri;
+                        const title = getGarmentDisplayTitle(item);
+                        return (
+                          <View key={item.id} style={styles.wornChipCard}>
+                            <View style={styles.wornThumbWrap}>
+                              {uri ? (
+                                <Image
+                                  source={{ uri }}
+                                  style={styles.wornThumb}
+                                  resizeMode="cover"
+                                />
+                              ) : (
+                                <View style={styles.wornThumbFallback} />
+                              )}
+                            </View>
+                            <Text style={styles.wornTitle} numberOfLines={1}>
+                              {title}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
+
+                {colorStory.length > 0 ? (
+                  <View style={styles.section}>
+                    <Text style={styles.sectionLabel}>COLOR STORY</Text>
+                    <View style={styles.colorStoryCard}>
+                      <View style={styles.paletteStrip}>
+                        {colorStory.map((swatch) => (
+                          <View
+                            key={`av-bar-${swatch.hex}`}
+                            style={[
+                              styles.paletteSegment,
+                              {
+                                backgroundColor: swatch.hex,
+                                flex: swatch.count,
+                              },
+                            ]}
+                          />
+                        ))}
+                      </View>
+                      <View style={styles.swatchChipsRow}>
+                        {colorStory.map((swatch) => (
+                          <View
+                            key={`av-chip-${swatch.hex}`}
+                            style={styles.swatchChip}
+                          >
+                            <View
+                              style={[
+                                styles.swatchChipDot,
+                                { backgroundColor: swatch.hex },
+                              ]}
+                            />
+                            <Text style={styles.swatchChipName}>
+                              {swatch.name}
+                            </Text>
+                            <Text style={styles.swatchChipHex}>
+                              {swatch.hex}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
+              </>
+            ) : slots.isEmpty ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyHeading}>
                   No Garments Available to Preview
@@ -419,6 +612,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.burgundy,
     borderColor: COLORS.burgundy,
   },
+  modeTabInactive: {
+    backgroundColor: COLORS.cardSurface,
+    borderColor: COLORS.sand,
+  },
   modeTabDisabled: {
     backgroundColor: COLORS.disabledBg,
     borderColor: COLORS.sand,
@@ -434,6 +631,17 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     color: 'rgba(245, 240, 232, 0.85)',
   },
+  modeTabTitleInactive: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.espresso,
+  },
+  modeTabSubInactive: {
+    fontSize: 8.5,
+    fontWeight: '600',
+    letterSpacing: 1.0,
+    color: COLORS.espressoMuted,
+  },
   modeTabTitleDisabled: {
     fontSize: 12,
     fontWeight: '600',
@@ -444,6 +652,78 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 1.0,
     color: COLORS.disabledText,
+  },
+  avatarStageCard: {
+    paddingVertical: 16,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.cardSurface,
+    alignItems: 'center',
+    gap: 12,
+  },
+  avatarStageHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  avatarStageTag: {
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 1.7,
+    color: COLORS.burgundy,
+  },
+  customizeAvatarBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.espresso,
+    backgroundColor: COLORS.ivory,
+  },
+  customizeAvatarText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: COLORS.espresso,
+  },
+  avatarHonestNote: {
+    fontSize: 11.5,
+    lineHeight: 17,
+    color: COLORS.espressoMuted,
+    textAlign: 'center',
+  },
+  wornStrip: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  wornChipCard: {
+    width: 84,
+    gap: 5,
+  },
+  wornThumbWrap: {
+    width: 84,
+    height: 108,
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.imageBg,
+  },
+  wornThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  wornThumbFallback: {
+    flex: 1,
+    backgroundColor: COLORS.imageBg,
+  },
+  wornTitle: {
+    fontSize: 11,
+    color: COLORS.espresso,
+    textAlign: 'center',
   },
   modeCaption: {
     fontSize: 11.5,
