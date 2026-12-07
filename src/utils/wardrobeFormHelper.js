@@ -4,6 +4,8 @@
 import {
   isValidWardrobeCategory,
   normalizeWardrobeCategory,
+  normalizeWardrobeSleeveLength,
+  normalizeWardrobeTopLength,
 } from '../data/wardrobeTaxonomy';
 import { describeHexColor } from './colorHarmonyGenerator';
 import {
@@ -32,6 +34,8 @@ export function createInitialWardrobeFormState(initialItem = null) {
       pendingAsset: null,
       category: '',
       garmentType: '',
+      sleeveLength: null,
+      garmentLength: null,
       mainColorHex: DEFAULT_WARDROBE_COLOR_HEX,
       title: '',
       brand: '',
@@ -59,6 +63,8 @@ export function createInitialWardrobeFormState(initialItem = null) {
       typeof initialItem.garmentType === 'string'
         ? initialItem.garmentType
         : '',
+    sleeveLength: normalizeWardrobeSleeveLength(initialItem.sleeveLength),
+    garmentLength: normalizeWardrobeTopLength(initialItem.garmentLength),
     mainColorHex:
       canonicalizeWardrobeHex(
         initialItem.mainColor && initialItem.mainColor.hex
@@ -165,9 +171,18 @@ export function buildWardrobeSubmitPayload(formState, initialItem = null) {
     isNeutral: Boolean(described.isNeutral),
   };
 
+  const category = normalizeWardrobeCategory(formState.category);
   const metadata = {
-    category: normalizeWardrobeCategory(formState.category),
+    category,
     garmentType: formState.garmentType.trim(),
+    sleeveLength:
+      category === 'tops'
+        ? normalizeWardrobeSleeveLength(formState.sleeveLength)
+        : null,
+    garmentLength:
+      category === 'tops'
+        ? normalizeWardrobeTopLength(formState.garmentLength)
+        : null,
     mainColor,
     title: typeof formState.title === 'string' ? formState.title.trim() : '',
     brand: typeof formState.brand === 'string' ? formState.brand.trim() : '',

@@ -9,7 +9,10 @@ export const WARDROBE_CATEGORIES = [
     suggestedTypes: [
       'Shirt',
       'Blouse',
+      'Sleeveless Blouse',
       'T-Shirt',
+      'Tank Top',
+      'Crop Top',
       'Knit Sweater',
       'Turtleneck',
       'Camisole',
@@ -110,6 +113,32 @@ export const WARDROBE_SEASONS = [
 
 export const WARDROBE_SEASON_IDS = WARDROBE_SEASONS.map((s) => s.id);
 
+export const WARDROBE_SLEEVE_LENGTHS = [
+  { id: 'sleeveless', label: 'Sleeveless' },
+  { id: 'spaghetti_straps', label: 'Spaghetti Straps' },
+  { id: 'short', label: 'Short' },
+  { id: 'three_quarter', label: 'Three-quarter' },
+  { id: 'long', label: 'Long' },
+  { id: 'off_shoulder', label: 'Off-shoulder' },
+  { id: 'strapless', label: 'Strapless' },
+];
+
+export const WARDROBE_SLEEVE_LENGTH_IDS = WARDROBE_SLEEVE_LENGTHS.map(
+  (s) => s.id
+);
+
+const WARDROBE_SLEEVE_LENGTH_SET = new Set(WARDROBE_SLEEVE_LENGTH_IDS);
+
+export const WARDROBE_TOP_LENGTHS = [
+  { id: 'cropped', label: 'Cropped' },
+  { id: 'regular', label: 'Regular' },
+  { id: 'longline', label: 'Longline' },
+];
+
+export const WARDROBE_TOP_LENGTH_IDS = WARDROBE_TOP_LENGTHS.map((l) => l.id);
+
+const WARDROBE_TOP_LENGTH_SET = new Set(WARDROBE_TOP_LENGTH_IDS);
+
 export const WARDROBE_SOURCE_TYPES = {
   GALLERY: 'gallery',
   CAMERA: 'camera',
@@ -146,4 +175,20 @@ export function normalizeWardrobeCategory(value) {
 export function getWardrobeCategoryLabel(categoryId) {
   const normalized = normalizeWardrobeCategory(categoryId);
   return normalized ? WARDROBE_CATEGORY_MAP[normalized].label : '';
+}
+
+export function normalizeWardrobeSleeveLength(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const clean = value.trim().toLowerCase();
+  return WARDROBE_SLEEVE_LENGTH_SET.has(clean) ? clean : null;
+}
+
+export function normalizeWardrobeTopLength(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const clean = value.trim().toLowerCase();
+  return WARDROBE_TOP_LENGTH_SET.has(clean) ? clean : null;
 }

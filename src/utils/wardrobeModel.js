@@ -4,6 +4,8 @@
 import {
   getWardrobeCategoryLabel,
   normalizeWardrobeCategory,
+  normalizeWardrobeSleeveLength,
+  normalizeWardrobeTopLength,
   WARDROBE_CATEGORY_IDS,
   WARDROBE_SEASON_IDS,
   WARDROBE_SORT_OPTIONS,
@@ -385,6 +387,8 @@ export function validateAndNormalizeWardrobeItem(
     title: normalizeOptionalString(raw.title, 100),
     thumbnailUri,
     subcategory: normalizeNullableString(raw.subcategory, 60),
+    sleeveLength: normalizeWardrobeSleeveLength(raw.sleeveLength),
+    garmentLength: normalizeWardrobeTopLength(raw.garmentLength),
     secondaryColors: normalizeWardrobeSecondaryColors(raw.secondaryColors),
     brand: normalizeOptionalString(raw.brand, 80),
     notes: normalizeOptionalString(raw.notes, 500),

@@ -16,6 +16,8 @@ import {
   WARDROBE_CATEGORIES,
   WARDROBE_CATEGORY_MAP,
   WARDROBE_SEASONS,
+  WARDROBE_SLEEVE_LENGTHS,
+  WARDROBE_TOP_LENGTHS,
 } from '../data/wardrobeTaxonomy';
 import {
   captureWardrobePhotoWithCamera,
@@ -587,6 +589,89 @@ export default function WardrobeItemFormModal({
                 ) : null}
               </View>
 
+              {/* 3b. Top Construction Details (Tops only, Optional) */}
+              {formState.category === 'tops' ? (
+                <View style={styles.section}>
+                  <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionLabel}>SLEEVE STYLE</Text>
+                    <Text style={styles.optionalTag}>OPTIONAL</Text>
+                  </View>
+                  <View style={styles.chipWrap}>
+                    {WARDROBE_SLEEVE_LENGTHS.map((option) => {
+                      const active = formState.sleeveLength === option.id;
+                      return (
+                        <Pressable
+                          key={option.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Sleeve style ${option.label}`}
+                          accessibilityState={{ selected: active }}
+                          onPress={() =>
+                            updateField(
+                              'sleeveLength',
+                              active ? null : option.id
+                            )
+                          }
+                          style={({ pressed }) => [
+                            styles.suggestionChip,
+                            active && styles.suggestionChipActive,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.suggestionChipText,
+                              active && styles.suggestionChipTextActive,
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View
+                    style={[styles.sectionHeader, styles.subSectionHeader]}
+                  >
+                    <Text style={styles.sectionLabel}>TOP LENGTH</Text>
+                    <Text style={styles.optionalTag}>OPTIONAL</Text>
+                  </View>
+                  <View style={styles.chipWrap}>
+                    {WARDROBE_TOP_LENGTHS.map((option) => {
+                      const active = formState.garmentLength === option.id;
+                      return (
+                        <Pressable
+                          key={option.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Top length ${option.label}`}
+                          accessibilityState={{ selected: active }}
+                          onPress={() =>
+                            updateField(
+                              'garmentLength',
+                              active ? null : option.id
+                            )
+                          }
+                          style={({ pressed }) => [
+                            styles.suggestionChip,
+                            active && styles.suggestionChipActive,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.suggestionChipText,
+                              active && styles.suggestionChipTextActive,
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
               {/* 4. Main Color (Required) */}
               <View style={styles.section}>
                 <View style={styles.sectionHeader}>
@@ -1056,6 +1141,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 1.4,
     color: COLORS.burgundy,
+  },
+  optionalTag: {
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 1.4,
+    color: COLORS.espressoMuted,
+  },
+  subSectionHeader: {
+    marginTop: 8,
   },
   photoCard: {
     width: '100%',

@@ -390,3 +390,75 @@ test('8. Existing Color Studio storage keys and behavior remain completely uncha
   assert.equal(restoredExperiments.length, 1);
   assert.equal(restoredExperiments[0].targetHex, '#792F3D');
 });
+
+test('9. Optional sleeveLength and garmentLength normalize safely and stay backward-compatible with legacy items', async () => {
+  assert.equal(model.WARDROBE_SCHEMA_VERSION, 1);
+  assert.deepEqual(taxonomy.WARDROBE_SLEEVE_LENGTH_IDS, [
+    'sleeveless',
+    'spaghetti_straps',
+    'short',
+    'three_quarter',
+    'long',
+    'off_shoulder',
+    'strapless',
+  ]);
+  assert.deepEqual(taxonomy.WARDROBE_TOP_LENGTH_IDS, [
+    'cropped',
+    'regular',
+    'longline',
+  ]);
+
+  // Legacy saved item without sleeveLength / garmentLength loads cleanly with nulls
+  const legacyRecord = {
+    id: 'w-legacy-1',
+    schemaVersion: 1,
+    assetId: 'garment-legacy',
+    imageUri: 'file:///documents/stylestudio/media/wardrobe/legacy.jpg',
+    width: 1000,
+    height: 1400,
+    category: 'tops',
+    garmentType: 'Blouse',
+    mainColor: { hex: '#F5F0E8', name: 'Ivory', temperature: 'warm', isNeutral: true },
+    isFavorite: false,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z',
+  };
+  const mem = createMemoryStorage({
+    [storage.STORAGE_KEYS.WARDROBE_ITEMS]: JSON.stringify([legacyRecord]),
+  });
+  const loaded = await storage.loadWardrobeItems(mem);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].id, 'w-legacy-1');
+  assert.equal(loaded[0].sleeveLength, null);
+  assert.equal(loaded[0].garmentLength, null);
+
+  // Valid values normalize cleanly and persist through unrelated edits
+  const top = model.createWardrobeItem(
+    makeValidInput({
+      category: 'tops',
+      garmentType: 'Blouse',
+      sleeveLength: 'SLEEVELESS',
+      garmentLength: 'CROPPED',
+    })
+  );
+  assert.equal(top.sleeveLength, 'sleeveless');
+  assert.equal(top.garmentLength, 'cropped');
+
+  const edited = model.updateWardrobeItem(top, { brand: 'Theory', isFavorite: true });
+  assert.equal(edited.sleeveLength, 'sleeveless');
+  assert.equal(edited.garmentLength, 'cropped');
+  assert.equal(edited.brand, 'Theory');
+
+  // Invalid values safely normalize to null without rejecting the item
+  const withInvalidMeta = model.createWardrobeItem(
+    makeValidInput({
+      category: 'tops',
+      garmentType: 'Shirt',
+      sleeveLength: 'cap_bell_invalid',
+      garmentLength: 'floor_length_invalid',
+    })
+  );
+  assert.ok(withInvalidMeta);
+  assert.equal(withInvalidMeta.sleeveLength, null);
+  assert.equal(withInvalidMeta.garmentLength, null);
+});

@@ -354,3 +354,55 @@ test('8. Save failure retains pending image and existing saved image so user can
   assert.equal(simulateSave(true), true);
   assert.equal(pendingAsset, null);
 });
+
+test('9. Tops sleeveLength and garmentLength persist across Add/Edit while other categories remain null', () => {
+  // Add mode for tops with explicit sleeveLength & garmentLength
+  const addState = {
+    ...formHelper.createInitialWardrobeFormState(null),
+    pendingAsset: {
+      assetId: 'wardrobe-top-1',
+      imageUri: DOC_IMG_NEW,
+      thumbnailUri: DOC_THUMB_NEW,
+      width: 1152,
+      height: 1536,
+      sourceType: 'gallery',
+    },
+    category: 'tops',
+    garmentType: 'Blouse',
+    sleeveLength: 'sleeveless',
+    garmentLength: 'regular',
+    mainColorHex: '#F5F0E8',
+  };
+  const addPayload = formHelper.buildWardrobeSubmitPayload(addState, null);
+  const createdTop = wardrobeModel.createWardrobeItem(addPayload);
+  assert.ok(createdTop);
+  assert.equal(createdTop.sleeveLength, 'sleeveless');
+  assert.equal(createdTop.garmentLength, 'regular');
+
+  // Edit mode prefills existing sleeveLength & garmentLength and allows updating or clearing
+  const editState = formHelper.createInitialWardrobeFormState(createdTop);
+  assert.equal(editState.sleeveLength, 'sleeveless');
+  assert.equal(editState.garmentLength, 'regular');
+
+  const editPatch = formHelper.buildWardrobeSubmitPayload(
+    { ...editState, sleeveLength: 'off_shoulder', garmentLength: null },
+    createdTop
+  );
+  const updatedTop = wardrobeModel.updateWardrobeItem(createdTop, editPatch);
+  assert.equal(updatedTop.sleeveLength, 'off_shoulder');
+  assert.equal(updatedTop.garmentLength, null);
+
+  // Non-top category strips top-only construction fields safely to null
+  const nonTopPayload = formHelper.buildWardrobeSubmitPayload(
+    {
+      ...addState,
+      category: 'bottoms',
+      garmentType: 'Trousers',
+      sleeveLength: 'sleeveless',
+      garmentLength: 'cropped',
+    },
+    null
+  );
+  assert.equal(nonTopPayload.sleeveLength, null);
+  assert.equal(nonTopPayload.garmentLength, null);
+});
