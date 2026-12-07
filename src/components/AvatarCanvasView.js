@@ -1,7 +1,7 @@
-// Reusable offline fashion avatar viewer.
-// Displays the local 3D GLB avatar inside react-native-webview (Three.js +
-// GLTFLoader + OrbitControls) by default, with an automatic fallback and
-// manual toggle to the deterministic local 2D SVG editorial avatar.
+// Reusable fashion avatar viewer.
+// Displays the live HumanForge 3D avatar (single-GLView Three.js) by default,
+// with automatic fallback and manual toggle to the deterministic local 2D SVG
+// editorial avatar when offline or if 3D initialization fails.
 
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -11,7 +11,8 @@ import {
   AVATAR_VIEWBOX_WIDTH,
   buildAvatarHtmlDocument,
 } from '../utils/avatarSvgRenderer';
-import Avatar3DCanvasView from './Avatar3DCanvasView';
+import { ensureSharedHumanForgePackage } from '../utils/humanForgePackageStore';
+import HumanForgeAvatarView from './HumanForgeAvatarView';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -32,6 +33,10 @@ export default function AvatarCanvasView({
   height = 340,
   initialRenderMode = '3d',
   allowModeToggle = true,
+  isVisible = true,
+  framing = 'body',
+  onRotateStart,
+  onRotateEnd,
   style,
 }) {
   const [renderMode, setRenderMode] = useState(
@@ -58,16 +63,31 @@ export default function AvatarCanvasView({
     setRenderMode('2d');
   }, []);
 
+  const handleRetry3D = useCallback(() => {
+    setFallbackTriggered(false);
+    setRenderMode('3d');
+    ensureSharedHumanForgePackage({ forceRetry: true });
+  }, []);
+
   const computedWidth = Math.round(height * AVATAR_ASPECT_RATIO);
 
   return (
     <View style={[styles.wrapper, style]}>
       {show3D ? (
-        <Avatar3DCanvasView
-          height={height}
-          width="100%"
-          onFallbackTo2D={handleFallbackTo2D}
-        />
+        isVisible ? (
+          <HumanForgeAvatarView
+            avatarProfile={avatarProfile}
+            height={height}
+            width="100%"
+            framing={framing}
+            showFramingToggle
+            onRotateStart={onRotateStart}
+            onRotateEnd={onRotateEnd}
+            onFallbackTo2D={handleFallbackTo2D}
+          />
+        ) : (
+          <View style={[styles.frame, { height, width: '100%' }]} />
+        )
       ) : (
         <View
           accessible
@@ -99,6 +119,26 @@ export default function AvatarCanvasView({
           />
         </View>
       )}
+
+      {allowModeToggle && fallbackTriggered ? (
+        <View style={styles.modeToggleRow}>
+          <Text style={styles.fallbackNoticeText}>
+            2D offline fallback active
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry 3D Avatar"
+            onPress={handleRetry3D}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.togglePill,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.toggleText}>Retry 3D</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {allowModeToggle && !fallbackTriggered ? (
         <View style={styles.modeToggleRow}>
@@ -197,5 +237,10 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.75,
+  },
+  fallbackNoticeText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: COLORS.espresso,
   },
 });

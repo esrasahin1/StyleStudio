@@ -134,6 +134,7 @@ export default function OutfitPreviewModal({
   const [activeMode, setActiveMode] = useState(
     initialMode === 'avatar' ? 'avatar' : 'editorial'
   );
+  const [isRotatingAvatar, setIsRotatingAvatar] = useState(false);
 
   useEffect(() => {
     if (visible) {
@@ -203,6 +204,7 @@ export default function OutfitPreviewModal({
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.scrollContent}
+          scrollEnabled={!isRotatingAvatar}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.container}>
@@ -345,11 +347,14 @@ export default function OutfitPreviewModal({
                     avatarProfile={avatarProfile}
                     outfitSlots={slots}
                     height={avatarHeight}
+                    isVisible={visible}
+                    onRotateStart={() => setIsRotatingAvatar(true)}
+                    onRotateEnd={() => setIsRotatingAvatar(false)}
                   />
 
                   <Text style={styles.avatarHonestNote}>
-                    A stylized 2D illustration using your outfit's colors and
-                    silhouettes. Not AI photo fitting.
+                    3D HumanForge avatar preview with 2D editorial fallback when
+                    offline. Wardrobe garment fitting arrives in Phase 2.
                   </Text>
                 </View>
 

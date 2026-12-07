@@ -1,6 +1,8 @@
 // Pure local-first data model and presets for StyleStudio's My Avatar profile
-// (schemaVersion: 1). Stores only lightweight appearance preferences — never
-// photos, file URIs, or image binaries.
+// (schemaVersion: 1). Stores only lightweight appearance preferences and
+// optional sanitized HumanForge 3D config — never photos, file URIs, or image binaries.
+
+import { sanitizeHumanForgeConfig } from './humanForgeConfigBridge.js';
 
 export const AVATAR_SCHEMA_VERSION = 1;
 
@@ -109,9 +111,13 @@ export function validateAndNormalizeAvatarProfile(
     };
   }
 
-  const hasAnyKnownKey = KNOWN_PREFERENCE_KEYS.some((key) =>
-    Object.prototype.hasOwnProperty.call(raw, key)
+  const sanitizedHumanForgeConfig = sanitizeHumanForgeConfig(
+    raw.humanForgeConfig
   );
+  const hasAnyKnownKey =
+    KNOWN_PREFERENCE_KEYS.some((key) =>
+      Object.prototype.hasOwnProperty.call(raw, key)
+    ) || Boolean(sanitizedHumanForgeConfig);
   const parsedUpdatedAt = normalizeIsoTimestamp(raw.updatedAt);
 
   if (!defaultTimestamp && !hasAnyKnownKey && !parsedUpdatedAt) {
@@ -157,6 +163,10 @@ export function validateAndNormalizeAvatarProfile(
         ? raw.syncStatus.trim()
         : 'local_only',
   };
+
+  if (sanitizedHumanForgeConfig) {
+    profile.humanForgeConfig = sanitizedHumanForgeConfig;
+  }
 
   return { valid: true, profile, error: null };
 }

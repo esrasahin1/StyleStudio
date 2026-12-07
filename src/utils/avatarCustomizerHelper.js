@@ -10,7 +10,9 @@ import {
   createAvatarProfile,
   updateAvatarProfile,
   validateAndNormalizeAvatarProfile,
-} from './avatarProfileModel';
+} from './avatarProfileModel.js';
+
+import { sanitizeHumanForgeConfig } from './humanForgeConfigBridge.js';
 
 const VALID_OPTION_SETS = {
   skinTone: new Set(AVATAR_SKIN_TONES.map((o) => o.id)),
@@ -50,13 +52,17 @@ export function createInitialAvatarDraft(existingProfile = null) {
     : { valid: false, profile: null };
   const base = checked.valid ? checked.profile : createAvatarProfile();
 
-  return {
+  const draft = {
     skinTone: base.skinTone,
     hairStyle: base.hairStyle,
     hairColor: base.hairColor,
     bodySilhouette: base.bodySilhouette,
     heightPreset: base.heightPreset,
   };
+  if (base.humanForgeConfig) {
+    draft.humanForgeConfig = base.humanForgeConfig;
+  }
+  return draft;
 }
 
 /**
@@ -106,7 +112,11 @@ export function validateAvatarDraft(draft) {
  * Builds the complete validated profile payload to pass to onSaveAvatarProfile.
  * Returns null if any draft value is invalid so invalid profiles can never be saved.
  */
-export function buildAvatarProfileToSave(draft, existingProfile = null) {
+export function buildAvatarProfileToSave(
+  draft,
+  existingProfile = null,
+  humanForgeConfigOverride = undefined
+) {
   const validation = validateAvatarDraft(draft);
   if (!validation.valid) {
     return null;
@@ -119,6 +129,15 @@ export function buildAvatarProfileToSave(draft, existingProfile = null) {
     bodySilhouette: draft.bodySilhouette.trim().toLowerCase(),
     heightPreset: draft.heightPreset.trim().toLowerCase(),
   };
+
+  const candidateHf =
+    humanForgeConfigOverride !== undefined
+      ? humanForgeConfigOverride
+      : draft.humanForgeConfig;
+  const sanitizedHf = sanitizeHumanForgeConfig(candidateHf);
+  if (sanitizedHf) {
+    cleanPatch.humanForgeConfig = sanitizedHf;
+  }
 
   return existingProfile
     ? updateAvatarProfile(existingProfile, cleanPatch)
