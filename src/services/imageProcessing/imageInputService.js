@@ -13,10 +13,16 @@ import {
 import {
   cleanupTempFiles,
   isPersistentDocumentUri,
+  isStyleDiaryMediaUri,
   persistImmutableOriginal,
+  persistStyleDiaryImage,
+  persistStyleDiaryThumbnail,
   persistWardrobeImage,
   persistWardrobeThumbnail,
 } from './localMediaStore';
+
+export const STYLE_DIARY_MAIN_MAX_DIMENSION = 1440;
+export const STYLE_DIARY_MAIN_JPEG_QUALITY = 0.85;
 
 function generateAssetId(prefix = 'asset') {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -396,4 +402,272 @@ export async function prepareWardrobeGarmentRef(wardrobeItem, deps = {}) {
   });
 
   return { status: 'ok', error: null, asset };
+}
+
+/**
+ * Normalizes and persists an outfit photo for My Style Diary:
+ * - Normalizes EXIF orientation and encodes JPEG (max 1440px, quality 0.85)
+ * - Persists the normalized main image into Paths.document/.../style-diary/
+ * - Generates a separate 480px thumbnail into Paths.document/.../style-diary-thumbs/
+ * - Cleans temporary cache files in finally and rolls back created persistent files on failure
+ * - Never modifies or deletes My Wardrobe, Recolor Experiments, or the caller's source URI
+ */
+export async function finalizeStyleDiaryPhotoAsset(
+  pickedAsset,
+  source = IMAGE_SOURCES.GALLERY,
+  deps = {}
+) {
+  const validate = deps.validateImageCandidate || validateImageCandidate;
+  const preprocessMain = deps.preprocessGarmentImage || preprocessGarmentImage;
+  const buildThumb = deps.generateWardrobeThumbnail || generateWardrobeThumbnail;
+  const saveMain = deps.persistStyleDiaryImage || persistStyleDiaryImage;
+  const saveThumb =
+    deps.persistStyleDiaryThumbnail || persistStyleDiaryThumbnail;
+  const checkStyleDiaryUri =
+    deps.isStyleDiaryMediaUri || isStyleDiaryMediaUri;
+  const cleanup = deps.cleanupTempFiles || cleanupTempFiles;
+  const makeAssetId = deps.generateAssetId || generateAssetId;
+
+  if (!pickedAsset || typeof pickedAsset !== 'object') {
+    return {
+      status: 'error',
+      error: 'No image file was provided.',
+      warning: null,
+      asset: null,
+    };
+  }
+
+  const validation = validate({
+    uri: pickedAsset.uri,
+    width: pickedAsset.width,
+    height: pickedAsset.height,
+    mimeType: pickedAsset.mimeType,
+  });
+
+  if (!validation.valid) {
+    return {
+      status: 'error',
+      error: validation.error,
+      warning: null,
+      asset: null,
+    };
+  }
+
+  const sourceUri = pickedAsset.uri;
+  const tempCacheUris = [];
+  const createdPersistentUris = [];
+
+  try {
+    const assetId = makeAssetId('diary');
+
+    // 1. Normalize EXIF + encode JPEG (max 1440px, quality 0.85)
+    const processedMain = await preprocessMain({
+      uri: sourceUri,
+      width: pickedAsset.width,
+      height: pickedAsset.height,
+      maxDimension: STYLE_DIARY_MAIN_MAX_DIMENSION,
+      quality: STYLE_DIARY_MAIN_JPEG_QUALITY,
+    });
+
+    if (
+      !processedMain ||
+      !processedMain.workingUri ||
+      !(processedMain.width > 0) ||
+      !(processedMain.height > 0)
+    ) {
+      throw new Error('Could not process the selected outfit photo.');
+    }
+
+    if (processedMain.workingUri !== sourceUri) {
+      tempCacheUris.push(processedMain.workingUri);
+    }
+
+    // 2. Persist normalized JPEG into Paths.document/stylestudio/media/style-diary/
+    const persistedMainUri = await saveMain(processedMain.workingUri, assetId);
+    if (!checkStyleDiaryUri(persistedMainUri)) {
+      if (persistedMainUri && persistedMainUri !== sourceUri) {
+        createdPersistentUris.push(persistedMainUri);
+      }
+      throw new Error(
+        'Style Diary photo could not be stored in isolated Style Diary storage.'
+      );
+    }
+    createdPersistentUris.push(persistedMainUri);
+
+    // 3. Generate separate 480px thumbnail into Paths.document/stylestudio/media/style-diary-thumbs/
+    //    Thumbnail failure never invalidates an otherwise valid main photo.
+    let thumbnailUri = null;
+    let thumbnailWarning = null;
+    try {
+      const processedThumb = await buildThumb({
+        uri: persistedMainUri,
+        width: processedMain.width,
+        height: processedMain.height,
+      });
+
+      if (
+        processedThumb &&
+        processedThumb.workingUri &&
+        processedThumb.workingUri !== persistedMainUri &&
+        processedThumb.workingUri !== sourceUri
+      ) {
+        tempCacheUris.push(processedThumb.workingUri);
+      }
+
+      if (processedThumb && processedThumb.workingUri) {
+        const persistedThumbUri = await saveThumb(
+          processedThumb.workingUri,
+          assetId
+        );
+        if (checkStyleDiaryUri(persistedThumbUri)) {
+          thumbnailUri = persistedThumbUri;
+          createdPersistentUris.push(persistedThumbUri);
+        } else {
+          if (
+            persistedThumbUri &&
+            persistedThumbUri !== persistedMainUri &&
+            persistedThumbUri !== sourceUri
+          ) {
+            tempCacheUris.push(persistedThumbUri);
+          }
+          thumbnailWarning =
+            'Thumbnail could not be saved in isolated Style Diary storage; using full image instead.';
+        }
+      } else {
+        thumbnailWarning =
+          'Thumbnail generation returned no file; using full image instead.';
+      }
+    } catch {
+      thumbnailUri = null;
+      thumbnailWarning =
+        'Thumbnail generation failed; full outfit photo was saved safely.';
+    }
+
+    return {
+      status: 'ok',
+      error: null,
+      warning: thumbnailWarning,
+      asset: {
+        assetId,
+        imageUri: persistedMainUri,
+        thumbnailUri,
+        width: Math.round(processedMain.width),
+        height: Math.round(processedMain.height),
+        sourceType:
+          source === IMAGE_SOURCES.CAMERA
+            ? IMAGE_SOURCES.CAMERA
+            : IMAGE_SOURCES.GALLERY,
+        createdAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    // Roll back any persistent files created during this failed import.
+    // Never delete the caller's original sourceUri.
+    const rollbackUris = createdPersistentUris.filter(
+      (uri) => uri && uri !== sourceUri
+    );
+    if (rollbackUris.length > 0) {
+      cleanup(rollbackUris);
+    }
+    return {
+      status: 'error',
+      error:
+        err && err.message
+          ? err.message
+          : 'Could not save outfit photo. Please try again.',
+      warning: null,
+      asset: null,
+    };
+  } finally {
+    const safeTempUris = tempCacheUris.filter((uri) => uri && uri !== sourceUri);
+    if (safeTempUris.length > 0) {
+      cleanup(safeTempUris);
+    }
+  }
+}
+
+export async function importStyleDiaryPhotoFromGallery(deps = {}) {
+  const picker = deps.imagePicker || ImagePicker;
+  try {
+    const permission = await picker.requestMediaLibraryPermissionsAsync();
+    if (!permission || !permission.granted) {
+      return {
+        status: 'denied',
+        error:
+          'Photo library permission is needed to choose an outfit photo for My Style Diary. You can enable it in Settings.',
+        warning: null,
+        asset: null,
+      };
+    }
+
+    const result = await picker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: false,
+      quality: 1,
+      exif: false,
+    });
+
+    if (!result || result.canceled || !result.assets || result.assets.length === 0) {
+      return { status: 'canceled', error: null, warning: null, asset: null };
+    }
+
+    return finalizeStyleDiaryPhotoAsset(
+      result.assets[0],
+      IMAGE_SOURCES.GALLERY,
+      deps
+    );
+  } catch (err) {
+    return {
+      status: 'error',
+      error:
+        err && err.message
+          ? err.message
+          : 'Could not open your photo library. Please try again.',
+      warning: null,
+      asset: null,
+    };
+  }
+}
+
+export async function captureStyleDiaryPhotoWithCamera(deps = {}) {
+  const picker = deps.imagePicker || ImagePicker;
+  try {
+    const permission = await picker.requestCameraPermissionsAsync();
+    if (!permission || !permission.granted) {
+      return {
+        status: 'denied',
+        error:
+          'Camera permission is needed to photograph an outfit for My Style Diary. You can enable it in Settings.',
+        warning: null,
+        asset: null,
+      };
+    }
+
+    const result = await picker.launchCameraAsync({
+      mediaTypes: ['images'],
+      allowsEditing: false,
+      quality: 1,
+      exif: false,
+    });
+
+    if (!result || result.canceled || !result.assets || result.assets.length === 0) {
+      return { status: 'canceled', error: null, warning: null, asset: null };
+    }
+
+    return finalizeStyleDiaryPhotoAsset(
+      result.assets[0],
+      IMAGE_SOURCES.CAMERA,
+      deps
+    );
+  } catch (err) {
+    return {
+      status: 'error',
+      error:
+        err && err.message
+          ? err.message
+          : 'Camera is unavailable on this device. You can choose an outfit photo from your gallery instead.',
+      warning: null,
+      asset: null,
+    };
+  }
 }

@@ -14,7 +14,14 @@ const PERSISTENT_MEDIA_CATEGORIES = new Set([
   'experiments',
   'wardrobe',
   'thumbnails',
+  'style-diary',
+  'style-diary-thumbs',
 ]);
+
+export const STYLE_DIARY_MEDIA_CATEGORIES = Object.freeze({
+  MAIN: 'style-diary',
+  THUMB: 'style-diary-thumbs',
+});
 
 function normalizeUriPrefix(uri) {
   if (typeof uri !== 'string') return '';
@@ -38,6 +45,76 @@ function getCategoryDirectory(category) {
 export function getWardrobeMediaDirectoryUri(category = 'wardrobe') {
   const safeCategory = category === 'thumbnails' ? 'thumbnails' : 'wardrobe';
   return getCategoryDirectory(safeCategory).uri;
+}
+
+export function getStyleDiaryMediaDirectoryUri(
+  category = STYLE_DIARY_MEDIA_CATEGORIES.MAIN
+) {
+  const safeCategory =
+    category === STYLE_DIARY_MEDIA_CATEGORIES.THUMB
+      ? STYLE_DIARY_MEDIA_CATEGORIES.THUMB
+      : STYLE_DIARY_MEDIA_CATEGORIES.MAIN;
+  return getCategoryDirectory(safeCategory).uri;
+}
+
+const SAFE_FLAT_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Returns true ONLY when the URI is a valid file:// URI pointing to a flat file
+ * directly inside StyleStudio's isolated persistent My Style Diary directories:
+ *   - <Paths.document>/stylestudio/media/style-diary/<filename>
+ *   - <Paths.document>/stylestudio/media/style-diary-thumbs/<filename>
+ * Rejects empty filenames, directory-only URIs, nested subdirectories, sibling
+ * directories, percent-encoded characters, backslashes, query strings, fragments,
+ * null bytes, and literal or encoded path traversal.
+ * Does not accept caller overrides that could weaken the Paths.document boundary.
+ */
+export function isStyleDiaryMediaUri(uri) {
+  if (typeof uri !== 'string') return false;
+  const trimmed = uri.trim();
+  if (!trimmed) return false;
+
+  if (!trimmed.startsWith('file://')) {
+    return false;
+  }
+  if (
+    trimmed.includes('\0') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('%') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#') ||
+    trimmed.includes('..')
+  ) {
+    return false;
+  }
+
+  const docPrefix = normalizeUriPrefix(Paths.document && Paths.document.uri);
+  const cachePrefix = normalizeUriPrefix(Paths.cache && Paths.cache.uri);
+
+  if (!docPrefix || !docPrefix.startsWith('file://')) {
+    return false;
+  }
+  if (cachePrefix && trimmed.startsWith(cachePrefix)) {
+    return false;
+  }
+
+  const mainPrefix = `${docPrefix}/${ROOT_FOLDER}/${MEDIA_FOLDER}/${STYLE_DIARY_MEDIA_CATEGORIES.MAIN}/`;
+  const thumbPrefix = `${docPrefix}/${ROOT_FOLDER}/${MEDIA_FOLDER}/${STYLE_DIARY_MEDIA_CATEGORIES.THUMB}/`;
+
+  let filename = '';
+  if (trimmed.startsWith(mainPrefix)) {
+    filename = trimmed.slice(mainPrefix.length);
+  } else if (trimmed.startsWith(thumbPrefix)) {
+    filename = trimmed.slice(thumbPrefix.length);
+  } else {
+    return false;
+  }
+
+  if (!filename || filename === '.' || filename === '..') {
+    return false;
+  }
+
+  return SAFE_FLAT_FILENAME_RE.test(filename);
 }
 
 /**
@@ -129,6 +206,38 @@ export async function persistWardrobeThumbnail(sourceUri, assetId) {
   await src.copy(dest);
   if (!dest.exists) {
     throw new Error('Failed to persist wardrobe thumbnail to document storage.');
+  }
+  return dest.uri;
+}
+
+/**
+ * Copies a normalized JPEG outfit photo into isolated persistent My Style Diary
+ * document storage (stylestudio/media/style-diary/<entryId>.jpg).
+ */
+export async function persistStyleDiaryImage(sourceUri, entryId) {
+  const dir = getCategoryDirectory(STYLE_DIARY_MEDIA_CATEGORIES.MAIN);
+  const dest = new File(dir, `${entryId}.jpg`);
+  const src = new File(sourceUri);
+  await src.copy(dest);
+  if (!dest.exists) {
+    throw new Error('Failed to persist Style Diary photo to document storage.');
+  }
+  return dest.uri;
+}
+
+/**
+ * Copies a generated JPEG thumbnail into isolated persistent My Style Diary
+ * thumbnail storage (stylestudio/media/style-diary-thumbs/<entryId>-thumb.jpg).
+ */
+export async function persistStyleDiaryThumbnail(sourceUri, entryId) {
+  const dir = getCategoryDirectory(STYLE_DIARY_MEDIA_CATEGORIES.THUMB);
+  const dest = new File(dir, `${entryId}-thumb.jpg`);
+  const src = new File(sourceUri);
+  await src.copy(dest);
+  if (!dest.exists) {
+    throw new Error(
+      'Failed to persist Style Diary thumbnail to document storage.'
+    );
   }
   return dest.uri;
 }
@@ -404,5 +513,122 @@ export function executeSafeExperimentDeletion(
   return {
     ...plan,
     deletedUris,
+  };
+}
+
+function isUriReferencedByStyleDiary(uri, diaryEntries) {
+  if (!uri || !Array.isArray(diaryEntries)) return false;
+  const cleanTarget = uri.trim();
+  return diaryEntries.some((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const entryMain =
+      typeof entry.imageUri === 'string' ? entry.imageUri.trim() : '';
+    const entryThumb =
+      typeof entry.thumbnailUri === 'string' ? entry.thumbnailUri.trim() : '';
+    return entryMain === cleanTarget || entryThumb === cleanTarget;
+  });
+}
+
+/**
+ * Pure isolated deletion planner for My Style Diary entries.
+ * Guarantees:
+ * - ONLY ever schedules flat files directly inside stylestudio/media/style-diary/
+ *   or stylestudio/media/style-diary-thumbs/.
+ * - Never deletes My Wardrobe, Recolor Experiments, or any external file.
+ * - Never deletes a URI still referenced by another Style Diary entry.
+ */
+export function planSafeStyleDiaryDeletion(
+  targetEntry,
+  allDiaryEntries = []
+) {
+  if (!targetEntry || typeof targetEntry !== 'object') {
+    return { urisToDelete: [], preservedReasons: [] };
+  }
+
+  const remainingEntries = Array.isArray(allDiaryEntries)
+    ? allDiaryEntries.filter((entry) => entry && entry.id !== targetEntry.id)
+    : [];
+
+  const urisToDelete = [];
+  const preservedReasons = [];
+
+  const candidateUris = [targetEntry.imageUri, targetEntry.thumbnailUri].filter(
+    (uri) => typeof uri === 'string' && uri.trim().length > 0
+  );
+
+  for (const rawUri of candidateUris) {
+    const uri = rawUri.trim();
+    if (!isStyleDiaryMediaUri(uri)) {
+      preservedReasons.push('outside_style_diary_directory');
+      continue;
+    }
+    if (isUriReferencedByStyleDiary(uri, remainingEntries)) {
+      preservedReasons.push('referenced_by_other_diary_entry');
+      continue;
+    }
+    urisToDelete.push(uri);
+  }
+
+  return {
+    urisToDelete: Array.from(new Set(urisToDelete)),
+    preservedReasons: Array.from(new Set(preservedReasons)),
+  };
+}
+
+/**
+ * Executes Style Diary media deletion with independent executor-level
+ * revalidation of every target URI before invoking deleteFn.
+ * Never trusts plan.urisToDelete blindly and handles missing files safely.
+ */
+export function executeSafeStyleDiaryDeletion(
+  targetEntry,
+  allDiaryEntries = [],
+  deleteFn = deleteFileSafe,
+  plannerFn = planSafeStyleDiaryDeletion
+) {
+  const plan =
+    typeof plannerFn === 'function'
+      ? plannerFn(targetEntry, allDiaryEntries)
+      : planSafeStyleDiaryDeletion(targetEntry, allDiaryEntries);
+
+  const plannedUris =
+    plan && Array.isArray(plan.urisToDelete) ? plan.urisToDelete : [];
+  const preservedReasons =
+    plan && Array.isArray(plan.preservedReasons)
+      ? [...plan.preservedReasons]
+      : [];
+
+  const deletedUris = [];
+  const skippedInvalidUris = [];
+  const missingUris = [];
+
+  for (const rawUri of plannedUris) {
+    if (typeof rawUri !== 'string' || !isStyleDiaryMediaUri(rawUri)) {
+      skippedInvalidUris.push(rawUri);
+      if (!preservedReasons.includes('executor_rejected_invalid_uri')) {
+        preservedReasons.push('executor_rejected_invalid_uri');
+      }
+      continue;
+    }
+    const uri = rawUri.trim();
+    try {
+      if (deleteFn(uri)) {
+        deletedUris.push(uri);
+      } else {
+        missingUris.push(uri);
+      }
+    } catch {
+      missingUris.push(uri);
+    }
+  }
+
+  return {
+    urisToDelete: plannedUris.filter(
+      (u) => typeof u === 'string' && isStyleDiaryMediaUri(u)
+    ),
+    preservedReasons,
+    deletedUris,
+    skippedInvalidUris,
+    missingUris,
   };
 }

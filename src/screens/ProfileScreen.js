@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -52,6 +53,8 @@ export default function ProfileScreen({
   isGuest,
   userStyleProfile = null,
   personalColorProfile = null,
+  styleDiaryEntries = [],
+  onOpenStyleDiaryAlbum,
   onSaveUserStyleProfile,
   onNavigateToCreateAccount,
   onNavigateToSignIn,
@@ -62,11 +65,25 @@ export default function ProfileScreen({
     [userStyleProfile]
   );
 
+  const diaryEntries = useMemo(
+    () => (Array.isArray(styleDiaryEntries) ? styleDiaryEntries : []),
+    [styleDiaryEntries]
+  );
+
+  const previewDiaryEntries = useMemo(
+    () => diaryEntries.slice(0, 3),
+    [diaryEntries]
+  );
+
   const [colorWheelOpen, setColorWheelOpen] = useState(false);
   const [wheelHue, setWheelHue] = useState(348);
   const [wheelSaturation, setWheelSaturation] = useState(58);
   const [wheelBrightness, setWheelBrightness] = useState(52);
   const [isWheelInteracting, setIsWheelInteracting] = useState(false);
+  const [failedDiaryPreviews, setFailedDiaryPreviews] = useState({});
+
+  const diaryCountLabel =
+    diaryEntries.length === 1 ? '1 Photo' : `${diaryEntries.length} Photos`;
 
   const summary = useMemo(
     () => getUserStyleProfileSummary(activeProfile),
@@ -196,6 +213,75 @@ export default function ProfileScreen({
             ) : null}
           </View>
         ) : null}
+
+        {/* My Style Diary — Compact Editorial Album Entry Card */}
+        <View style={styles.section}>
+          <View style={styles.diaryEntryCard}>
+            <View style={styles.diaryCardHeaderRow}>
+              <Text style={styles.diaryEyebrow}>MY STYLE DIARY</Text>
+              <View style={styles.diaryCountBadge}>
+                <Text style={styles.diaryCountBadgeText}>{diaryCountLabel}</Text>
+              </View>
+            </View>
+
+            <Text style={styles.diaryHeading}>Your Personal Look Archive</Text>
+            <Text style={styles.diarySubtitle}>
+              Your private on-device outfit album.
+            </Text>
+
+            {previewDiaryEntries.length > 0 ? (
+              <View style={styles.diaryPreviewRow}>
+                {previewDiaryEntries.map((entry) => {
+                  const displayUri = entry.thumbnailUri || entry.imageUri;
+                  const failKey = `${entry.id}:${displayUri}`;
+                  const failed = Boolean(failedDiaryPreviews[failKey]);
+                  return (
+                    <View key={entry.id} style={styles.diaryPreviewSlot}>
+                      {displayUri && !failed ? (
+                        <Image
+                          source={{ uri: displayUri }}
+                          style={styles.diaryPreviewImage}
+                          resizeMode="cover"
+                          onError={() =>
+                            setFailedDiaryPreviews((prev) => ({
+                              ...prev,
+                              [failKey]: true,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <View style={styles.diaryPreviewFallback}>
+                          <Text style={styles.diaryPreviewFallbackText}>
+                            Look
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={styles.diaryEmptyPreview}>
+                <Text style={styles.diaryEmptyPreviewText}>
+                  Capture outfits you actually wear and revisit your favorite
+                  looks anytime.
+                </Text>
+              </View>
+            )}
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View My Album"
+              onPress={onOpenStyleDiaryAlbum}
+              style={({ pressed }) => [
+                styles.diaryViewAlbumBtn,
+                pressed && styles.primaryButtonPressed,
+              ]}
+            >
+              <Text style={styles.diaryViewAlbumBtnText}>View My Album</Text>
+            </Pressable>
+          </View>
+        </View>
 
         {/* 1. Preferred Styles (8 styles from discoverStyles.js) */}
         <View style={styles.section}>
@@ -1187,5 +1273,109 @@ const styles = StyleSheet.create({
     color: COLORS.espresso,
     letterSpacing: 0.3,
     textDecorationLine: 'underline',
+  },
+  diaryEntryCard: {
+    paddingHorizontal: 18,
+    paddingVertical: 18,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.cardSurface,
+  },
+  diaryCardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 6,
+  },
+  diaryEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 1.8,
+    color: COLORS.burgundy,
+  },
+  diaryCountBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.ivory,
+  },
+  diaryCountBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.espresso,
+  },
+  diaryHeading: {
+    fontFamily: SERIF_FONT,
+    fontSize: 21,
+    lineHeight: 27,
+    color: COLORS.charcoal,
+    marginBottom: 4,
+  },
+  diarySubtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.espressoMuted,
+    marginBottom: 14,
+  },
+  diaryPreviewRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  diaryPreviewSlot: {
+    flex: 1,
+    maxWidth: '32%',
+    aspectRatio: 0.82,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.sandSoft,
+    overflow: 'hidden',
+  },
+  diaryPreviewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  diaryPreviewFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  diaryPreviewFallbackText: {
+    fontSize: 11,
+    color: COLORS.espressoMuted,
+  },
+  diaryEmptyPreview: {
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.ivory,
+    marginBottom: 14,
+  },
+  diaryEmptyPreviewText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.espressoMuted,
+    textAlign: 'center',
+  },
+  diaryViewAlbumBtn: {
+    width: '100%',
+    minHeight: 46,
+    borderRadius: 6,
+    backgroundColor: COLORS.burgundy,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  diaryViewAlbumBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+    color: COLORS.white,
   },
 });

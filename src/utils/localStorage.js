@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { validateAndNormalizeAvatarProfile } from './avatarProfileModel';
 import { validateAndNormalizeOutfit } from './outfitModel';
 import { validateAndNormalizeOutfitPlanner } from './outfitPlannerModel';
+import { validateAndNormalizeStyleDiaryState } from './styleDiaryModel';
 import { validateAndNormalizeSuitcaseState } from './suitcaseModel';
 import { validateAndNormalizeUserStyleProfile } from './userStyleProfileModel';
 import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
@@ -16,6 +17,7 @@ export const STORAGE_KEYS = {
   USER_STYLE_PROFILE: '@stylestudio/userStyleProfile',
   OUTFIT_PLANNER: '@stylestudio/outfitPlanner',
   SUITCASE_TRIPS: '@stylestudio/suitcaseTrips',
+  STYLE_DIARY_ENTRIES: '@stylestudio/styleDiaryEntries',
 };
 
 /**
@@ -518,4 +520,29 @@ export async function saveSuitcaseTrips(suitcaseState, storage = AsyncStorage) {
     return false;
   }
   return saveJson(STORAGE_KEYS.SUITCASE_TRIPS, clean, storage);
+}
+
+/**
+ * Validates and sanitizes the persisted My Style Diary entries state.
+ * Stores only lightweight JSON metadata and persistent local file URIs —
+ * never base64 image binaries, HTTP URLs, or cache/temp URIs.
+ */
+export function sanitizeStyleDiaryEntries(raw) {
+  const result = validateAndNormalizeStyleDiaryState(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.state : null;
+}
+
+export async function loadStyleDiaryEntries(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.STYLE_DIARY_ENTRIES, null, storage);
+  return sanitizeStyleDiaryEntries(stored);
+}
+
+export async function saveStyleDiaryEntries(diaryState, storage = AsyncStorage) {
+  const clean = sanitizeStyleDiaryEntries(diaryState);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.STYLE_DIARY_ENTRIES, clean, storage);
 }

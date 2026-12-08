@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
+  BackHandler,
   Platform,
   Pressable,
   StatusBar as RNStatusBar,
@@ -22,6 +23,8 @@ import PersonalColorAnalysisScreen from '../screens/PersonalColorAnalysisScreen'
 import ProfileScreen from '../screens/ProfileScreen';
 import SeasonalPalettesScreen from '../screens/SeasonalPalettesScreen';
 import StyleDetailScreen from '../screens/StyleDetailScreen';
+import StyleDiaryAlbumScreen from '../screens/StyleDiaryAlbumScreen';
+import StyleDiaryDetailScreen from '../screens/StyleDiaryDetailScreen';
 import SuitcaseScreen from '../screens/SuitcaseScreen';
 import TryDifferentColorsScreen from '../screens/TryDifferentColorsScreen';
 import {
@@ -37,6 +40,7 @@ import {
   loadJson,
   loadOutfitPlanner,
   loadSavedOutfits,
+  loadStyleDiaryEntries,
   loadSuitcaseTrips,
   loadUserStyleProfile,
   loadWardrobeItems,
@@ -50,11 +54,19 @@ import {
   saveJson,
   saveOutfitPlanner,
   saveSavedOutfits,
+  saveStyleDiaryEntries,
   saveSuitcaseTrips,
   saveUserStyleProfile,
   saveWardrobeItems,
   STORAGE_KEYS,
 } from '../utils/localStorage';
+import {
+  addStyleDiaryEntry,
+  createEmptyStyleDiaryState,
+  deleteStyleDiaryEntry,
+  updateStyleDiaryEntry,
+  validateAndNormalizeStyleDiaryState,
+} from '../utils/styleDiaryModel';
 import {
   createOutfit,
   toggleOutfitFavorite,
@@ -203,6 +215,7 @@ export default function MainTabShell({
   const isCompactScreen = width < 360 || height < 720;
 
   const [discoverRoute, setDiscoverRoute] = useState({ screen: 'home' });
+  const [profileRoute, setProfileRoute] = useState({ screen: 'profile' });
   const [selectedStudioStyle, setSelectedStudioStyle] = useState(null);
   const [savedColorMatches, setSavedColorMatches] = useState([]);
   const [personalColorProfile, setPersonalColorProfile] = useState(null);
@@ -220,6 +233,9 @@ export default function MainTabShell({
   const [suitcaseState, setSuitcaseState] = useState(() =>
     createEmptySuitcaseState()
   );
+  const [styleDiaryState, setStyleDiaryState] = useState(() =>
+    createEmptyStyleDiaryState()
+  );
   const savedRecolorExperimentsRef = useRef([]);
   const wardrobeItemsRef = useRef([]);
   const savedOutfitsRef = useRef([]);
@@ -227,8 +243,10 @@ export default function MainTabShell({
   const userStyleProfileRef = useRef(userStyleProfile);
   const outfitPlannerRef = useRef(outfitPlanner);
   const suitcaseStateRef = useRef(suitcaseState);
+  const styleDiaryStateRef = useRef(styleDiaryState);
   const hasHydratedWardrobeRef = useRef(false);
   const hasHydratedOutfitsRef = useRef(false);
+  const hasHydratedStyleDiaryRef = useRef(false);
   const hasSavedAvatarProfileInSessionRef = useRef(false);
   const hasSavedUserStyleProfileInSessionRef = useRef(false);
   const hasSavedOutfitPlannerInSessionRef = useRef(false);
@@ -242,12 +260,15 @@ export default function MainTabShell({
   const userStyleWriteQueueRef = useRef(Promise.resolve());
   const outfitPlannerWriteQueueRef = useRef(Promise.resolve());
   const suitcaseWriteQueueRef = useRef(Promise.resolve());
+  const styleDiaryWriteQueueRef = useRef(Promise.resolve());
   const deletedIdsRef = useRef(new Set());
   const deletedRecolorIdsRef = useRef(new Set());
   const deletedWardrobeIdsRef = useRef(new Set());
   const mutatedWardrobeIdsRef = useRef(new Set());
   const deletedOutfitIdsRef = useRef(new Set());
   const mutatedOutfitIdsRef = useRef(new Set());
+  const deletedStyleDiaryIdsRef = useRef(new Set());
+  const mutatedStyleDiaryIdsRef = useRef(new Set());
   const hasSavedProfileInSessionRef = useRef(false);
 
   const persistColorMatches = (nextEntries) => {
@@ -310,6 +331,160 @@ export default function MainTabShell({
     setSuitcaseState(nextSuitcase);
     persistSuitcaseState(nextSuitcase);
   };
+
+  /**
+   * Serializes Style Diary metadata mutations through styleDiaryWriteQueueRef so
+   * concurrent writes never overwrite one another and failed operations cannot
+   * poison the queue. Commits ref + React state and returns { ok: true } ONLY
+   * after saveStyleDiaryEntries() confirms persistence success.
+   * MainTabShell never deletes Style Diary media files (owned by the modals).
+   */
+  const runSerializedStyleDiaryMutation = (mutateFn) => {
+    const task = styleDiaryWriteQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        const prevState = styleDiaryStateRef.current;
+        const mutation = mutateFn(prevState);
+        if (!mutation || !mutation.ok || !mutation.state) {
+          return {
+            ok: false,
+            error:
+              (mutation && mutation.error) ||
+              'Could not update My Style Diary.',
+          };
+        }
+
+        let persisted = false;
+        try {
+          persisted = await saveStyleDiaryEntries(mutation.state);
+        } catch {
+          persisted = false;
+        }
+
+        if (!persisted) {
+          return {
+            ok: false,
+            error:
+              'Could not save My Style Diary to device storage. Please try again.',
+          };
+        }
+
+        if (typeof mutation.onPersisted === 'function') {
+          mutation.onPersisted();
+        }
+        styleDiaryStateRef.current = mutation.state;
+        setStyleDiaryState(mutation.state);
+
+        return mutation.entry
+          ? { ok: true, entry: mutation.entry }
+          : { ok: true };
+      });
+
+    styleDiaryWriteQueueRef.current = task.catch(() => undefined);
+    return task;
+  };
+
+  const handleCreateStyleDiaryEntry = (entry) =>
+    runSerializedStyleDiaryMutation((prevState) => {
+      if (
+        entry &&
+        typeof entry.id === 'string' &&
+        prevState.entries.some((item) => item && item.id === entry.id)
+      ) {
+        return {
+          ok: false,
+          error: 'This outfit entry is already saved in My Style Diary.',
+        };
+      }
+
+      const result = addStyleDiaryEntry(prevState, entry);
+      if (!result.ok || !result.entry) {
+        return {
+          ok: false,
+          error: result.error || 'Could not add outfit photo.',
+        };
+      }
+
+      return {
+        ok: true,
+        state: result.state,
+        entry: result.entry,
+        onPersisted: () => {
+          if (!hasHydratedStyleDiaryRef.current) {
+            deletedStyleDiaryIdsRef.current.delete(result.entry.id);
+            mutatedStyleDiaryIdsRef.current.add(result.entry.id);
+          }
+        },
+      };
+    });
+
+  const handleUpdateStyleDiaryEntry = (entry) =>
+    runSerializedStyleDiaryMutation((prevState) => {
+      if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) {
+        return { ok: false, error: 'Outfit entry ID is required.' };
+      }
+
+      const patch = {
+        title: entry.title,
+        wornDate: entry.wornDate,
+        note: entry.note,
+        imageUri: entry.imageUri,
+        thumbnailUri: entry.thumbnailUri,
+        width: entry.width,
+        height: entry.height,
+        sourceType: entry.sourceType,
+      };
+
+      const result = updateStyleDiaryEntry(prevState, entry.id, patch);
+      if (!result.ok || !result.entry) {
+        return {
+          ok: false,
+          error: result.error || 'Could not update outfit entry.',
+        };
+      }
+
+      return {
+        ok: true,
+        state: result.state,
+        entry: result.entry,
+        onPersisted: () => {
+          if (!hasHydratedStyleDiaryRef.current) {
+            deletedStyleDiaryIdsRef.current.delete(result.entry.id);
+            mutatedStyleDiaryIdsRef.current.add(result.entry.id);
+          }
+        },
+      };
+    });
+
+  const handleDeleteStyleDiaryEntry = (entry) =>
+    runSerializedStyleDiaryMutation((prevState) => {
+      const targetId =
+        typeof entry === 'string'
+          ? entry
+          : entry && typeof entry.id === 'string'
+            ? entry.id
+            : '';
+
+      if (!targetId.trim()) {
+        return { ok: false, error: 'Outfit entry ID is required.' };
+      }
+
+      const result = deleteStyleDiaryEntry(prevState, targetId);
+      if (!result.ok) {
+        return { ok: false, error: 'Style Diary entry not found.' };
+      }
+
+      return {
+        ok: true,
+        state: result.state,
+        onPersisted: () => {
+          if (!hasHydratedStyleDiaryRef.current) {
+            deletedStyleDiaryIdsRef.current.add(targetId);
+            mutatedStyleDiaryIdsRef.current.delete(targetId);
+          }
+        },
+      };
+    });
 
   useEffect(() => {
     let isMounted = true;
@@ -477,6 +652,75 @@ export default function MainTabShell({
       }
     }
 
+    async function hydrateStyleDiaryEntries() {
+      let restoredState = null;
+      try {
+        restoredState = await loadStyleDiaryEntries();
+      } catch {
+        restoredState = null;
+      }
+      if (!isMounted) {
+        return;
+      }
+
+      const mergeTask = styleDiaryWriteQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (!isMounted) {
+            return;
+          }
+          const currentEntries = Array.isArray(styleDiaryStateRef.current.entries)
+            ? styleDiaryStateRef.current.entries
+            : [];
+          const restoredEntries =
+            restoredState && Array.isArray(restoredState.entries)
+              ? restoredState.entries
+              : [];
+
+          const currentIds = new Set(currentEntries.map((item) => item.id));
+          const filteredRestored = restoredEntries.filter(
+            (item) =>
+              item &&
+              !deletedStyleDiaryIdsRef.current.has(item.id) &&
+              !mutatedStyleDiaryIdsRef.current.has(item.id) &&
+              !currentIds.has(item.id)
+          );
+
+          const normalized = validateAndNormalizeStyleDiaryState(
+            {
+              schemaVersion: 1,
+              entries: [...currentEntries, ...filteredRestored],
+            },
+            { defaultTimestamp: false }
+          );
+          const mergedState =
+            normalized.valid && normalized.state
+              ? normalized.state
+              : createEmptyStyleDiaryState();
+
+          const hadPreHydrationMutations =
+            currentEntries.length > 0 ||
+            deletedStyleDiaryIdsRef.current.size > 0 ||
+            mutatedStyleDiaryIdsRef.current.size > 0;
+
+          styleDiaryStateRef.current = mergedState;
+          hasHydratedStyleDiaryRef.current = true;
+          deletedStyleDiaryIdsRef.current.clear();
+          mutatedStyleDiaryIdsRef.current.clear();
+
+          setStyleDiaryState(mergedState);
+          if (hadPreHydrationMutations) {
+            try {
+              await saveStyleDiaryEntries(mergedState);
+            } catch {
+              // Keep in-memory state intact; next mutation will retry persistence.
+            }
+          }
+        });
+
+      styleDiaryWriteQueueRef.current = mergeTask.catch(() => undefined);
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
@@ -486,6 +730,7 @@ export default function MainTabShell({
     hydrateUserStyleProfile();
     hydrateOutfitPlanner();
     hydrateSuitcaseTrips();
+    hydrateStyleDiaryEntries();
     return () => {
       isMounted = false;
     };
@@ -504,8 +749,35 @@ export default function MainTabShell({
     if (tabKey === 'discover') {
       setDiscoverRoute({ screen: 'home' });
     }
+    if (tabKey === 'profile') {
+      setProfileRoute({ screen: 'profile' });
+    }
     onSelectTab(tabKey);
   };
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        if (activeTab !== 'profile') {
+          return false;
+        }
+        if (profileRoute.screen === 'styleDiaryDetail') {
+          setProfileRoute({ screen: 'styleDiaryAlbum' });
+          return true;
+        }
+        if (profileRoute.screen === 'styleDiaryAlbum') {
+          setProfileRoute({ screen: 'profile' });
+          return true;
+        }
+        return false;
+      }
+    );
+    return () => subscription.remove();
+  }, [activeTab, profileRoute.screen]);
 
   const handleCreateStyleWithWardrobe = (styleItem) => {
     setDiscoverRoute({
@@ -1276,6 +1548,50 @@ export default function MainTabShell({
     );
   };
 
+  const renderProfileStack = () => {
+    if (profileRoute.screen === 'styleDiaryDetail') {
+      return (
+        <StyleDiaryDetailScreen
+          entryId={profileRoute.entryId}
+          entries={styleDiaryState.entries}
+          onBack={() => setProfileRoute({ screen: 'styleDiaryAlbum' })}
+          onUpdateEntry={handleUpdateStyleDiaryEntry}
+          onDeleteEntry={handleDeleteStyleDiaryEntry}
+        />
+      );
+    }
+
+    if (profileRoute.screen === 'styleDiaryAlbum') {
+      return (
+        <StyleDiaryAlbumScreen
+          entries={styleDiaryState.entries}
+          onBack={() => setProfileRoute({ screen: 'profile' })}
+          onOpenDetail={(entryId) =>
+            setProfileRoute({ screen: 'styleDiaryDetail', entryId })
+          }
+          onCreateEntry={handleCreateStyleDiaryEntry}
+          onUpdateEntry={handleUpdateStyleDiaryEntry}
+        />
+      );
+    }
+
+    return (
+      <ProfileScreen
+        isGuest={isGuest}
+        userStyleProfile={userStyleProfile}
+        personalColorProfile={personalColorProfile}
+        styleDiaryEntries={styleDiaryState.entries}
+        onOpenStyleDiaryAlbum={() =>
+          setProfileRoute({ screen: 'styleDiaryAlbum' })
+        }
+        onSaveUserStyleProfile={handleSaveUserStyleProfile}
+        onNavigateToCreateAccount={onNavigateToCreateAccount}
+        onNavigateToSignIn={onNavigateToSignIn}
+        onReturnToWelcome={onReturnToWelcome}
+      />
+    );
+  };
+
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'wardrobe':
@@ -1396,17 +1712,7 @@ export default function MainTabShell({
           </View>
         );
       case 'profile':
-        return (
-          <ProfileScreen
-            isGuest={isGuest}
-            userStyleProfile={userStyleProfile}
-            personalColorProfile={personalColorProfile}
-            onSaveUserStyleProfile={handleSaveUserStyleProfile}
-            onNavigateToCreateAccount={onNavigateToCreateAccount}
-            onNavigateToSignIn={onNavigateToSignIn}
-            onReturnToWelcome={onReturnToWelcome}
-          />
-        );
+        return renderProfileStack();
       case 'discover':
       default:
         return renderDiscoverStack();
