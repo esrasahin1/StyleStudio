@@ -22,6 +22,7 @@ import PersonalColorAnalysisScreen from '../screens/PersonalColorAnalysisScreen'
 import ProfileScreen from '../screens/ProfileScreen';
 import SeasonalPalettesScreen from '../screens/SeasonalPalettesScreen';
 import StyleDetailScreen from '../screens/StyleDetailScreen';
+import SuitcaseScreen from '../screens/SuitcaseScreen';
 import TryDifferentColorsScreen from '../screens/TryDifferentColorsScreen';
 import {
   executeSafeExperimentDeletion,
@@ -36,6 +37,7 @@ import {
   loadJson,
   loadOutfitPlanner,
   loadSavedOutfits,
+  loadSuitcaseTrips,
   loadUserStyleProfile,
   loadWardrobeItems,
   normalizeColorSignature,
@@ -48,6 +50,7 @@ import {
   saveJson,
   saveOutfitPlanner,
   saveSavedOutfits,
+  saveSuitcaseTrips,
   saveUserStyleProfile,
   saveWardrobeItems,
   STORAGE_KEYS,
@@ -65,6 +68,26 @@ import {
   replacePlannedOutfit,
   updatePlannedEntry,
 } from '../utils/outfitPlannerModel';
+import {
+  addCustomItemToTrip,
+  addDestination,
+  addWardrobeItemToTrip,
+  createEmptySuitcaseState,
+  createTravelLook,
+  createTrip,
+  deleteTravelLook,
+  deleteTrip,
+  mergeSuggestedPackingItems,
+  normalizeWeatherSnapshot,
+  removeDestination,
+  removePackingItem,
+  reorderDestinations,
+  setTripLuggageSize,
+  togglePackingItemPacked,
+  updateDestination,
+  updateTravelLook,
+  updateTrip,
+} from '../utils/suitcaseModel';
 import {
   createUserStyleProfile,
   updateUserStyleProfile,
@@ -193,17 +216,23 @@ export default function MainTabShell({
   const [outfitPlanner, setOutfitPlanner] = useState(() =>
     createEmptyOutfitPlanner()
   );
+  const [plannerSection, setPlannerSection] = useState('weekly');
+  const [suitcaseState, setSuitcaseState] = useState(() =>
+    createEmptySuitcaseState()
+  );
   const savedRecolorExperimentsRef = useRef([]);
   const wardrobeItemsRef = useRef([]);
   const savedOutfitsRef = useRef([]);
   const avatarProfileRef = useRef(null);
   const userStyleProfileRef = useRef(userStyleProfile);
   const outfitPlannerRef = useRef(outfitPlanner);
+  const suitcaseStateRef = useRef(suitcaseState);
   const hasHydratedWardrobeRef = useRef(false);
   const hasHydratedOutfitsRef = useRef(false);
   const hasSavedAvatarProfileInSessionRef = useRef(false);
   const hasSavedUserStyleProfileInSessionRef = useRef(false);
   const hasSavedOutfitPlannerInSessionRef = useRef(false);
+  const hasSavedSuitcaseInSessionRef = useRef(false);
   const writeQueueRef = useRef(Promise.resolve());
   const profileWriteQueueRef = useRef(Promise.resolve());
   const recolorWriteQueueRef = useRef(Promise.resolve());
@@ -212,6 +241,7 @@ export default function MainTabShell({
   const avatarWriteQueueRef = useRef(Promise.resolve());
   const userStyleWriteQueueRef = useRef(Promise.resolve());
   const outfitPlannerWriteQueueRef = useRef(Promise.resolve());
+  const suitcaseWriteQueueRef = useRef(Promise.resolve());
   const deletedIdsRef = useRef(new Set());
   const deletedRecolorIdsRef = useRef(new Set());
   const deletedWardrobeIdsRef = useRef(new Set());
@@ -266,6 +296,19 @@ export default function MainTabShell({
     outfitPlannerWriteQueueRef.current = outfitPlannerWriteQueueRef.current
       .then(() => saveOutfitPlanner(nextPlanner))
       .catch(() => false);
+  };
+
+  const persistSuitcaseState = (nextSuitcase) => {
+    suitcaseWriteQueueRef.current = suitcaseWriteQueueRef.current
+      .then(() => saveSuitcaseTrips(nextSuitcase))
+      .catch(() => false);
+  };
+
+  const commitSuitcaseState = (nextSuitcase) => {
+    hasSavedSuitcaseInSessionRef.current = true;
+    suitcaseStateRef.current = nextSuitcase;
+    setSuitcaseState(nextSuitcase);
+    persistSuitcaseState(nextSuitcase);
   };
 
   useEffect(() => {
@@ -423,6 +466,17 @@ export default function MainTabShell({
       }
     }
 
+    async function hydrateSuitcaseTrips() {
+      const restoredSuitcase = await loadSuitcaseTrips();
+      if (!isMounted || hasSavedSuitcaseInSessionRef.current) {
+        return;
+      }
+      if (restoredSuitcase) {
+        suitcaseStateRef.current = restoredSuitcase;
+        setSuitcaseState(restoredSuitcase);
+      }
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
@@ -431,6 +485,7 @@ export default function MainTabShell({
     hydrateAvatarProfile();
     hydrateUserStyleProfile();
     hydrateOutfitPlanner();
+    hydrateSuitcaseTrips();
     return () => {
       isMounted = false;
     };
@@ -831,6 +886,249 @@ export default function MainTabShell({
     return nextPlanner;
   };
 
+  // -------------------------------------------------------------------------
+  // Suitcase / Packing List Handlers (isolated from Outfit Planner)
+  // -------------------------------------------------------------------------
+
+  const handleCreateSuitcaseTrip = (payload) => {
+    const result = createTrip(suitcaseStateRef.current, payload);
+    if (result.validation.valid && result.trip) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleUpdateSuitcaseTrip = (tripId, patch) => {
+    const result = updateTrip(suitcaseStateRef.current, tripId, patch);
+    if (result.trip) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleDeleteSuitcaseTrip = (tripId) => {
+    const result = deleteTrip(suitcaseStateRef.current, tripId);
+    if (result.deleted) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
+  const handleAddSuitcaseDestination = (tripId, destinationInput) => {
+    const result = addDestination(
+      suitcaseStateRef.current,
+      tripId,
+      destinationInput
+    );
+    if (result.validation.valid && result.destination) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleUpdateSuitcaseDestination = (tripId, destinationId, patch) => {
+    const result = updateDestination(
+      suitcaseStateRef.current,
+      tripId,
+      destinationId,
+      patch
+    );
+    if (result.validation.valid && result.destination) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleRemoveSuitcaseDestination = (tripId, destinationId) => {
+    const result = removeDestination(
+      suitcaseStateRef.current,
+      tripId,
+      destinationId
+    );
+    if (result.removed) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
+  const handleReorderSuitcaseDestinations = (tripId, fromIndex, toIndex) => {
+    const result = reorderDestinations(
+      suitcaseStateRef.current,
+      tripId,
+      fromIndex,
+      toIndex
+    );
+    if (result.validation.valid) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  // Weather-only persistence: updates destination weatherSnapshots ONLY
+  // and preserves trip.items by exact reference (never mutates packing list).
+  const handleApplySuitcaseWeatherSnapshots = (tripId, nextDestinations) => {
+    if (!Array.isArray(nextDestinations)) {
+      return;
+    }
+    const snapshotByDestId = new Map();
+    for (const dest of nextDestinations) {
+      if (dest && typeof dest.destinationId === 'string') {
+        snapshotByDestId.set(
+          dest.destinationId,
+          normalizeWeatherSnapshot(dest.weatherSnapshot)
+        );
+      }
+    }
+
+    const current = suitcaseStateRef.current;
+    const nowIso = new Date().toISOString();
+    let changed = false;
+
+    const nextTrips = (current?.trips || []).map((trip) => {
+      if (trip.id !== tripId) {
+        return trip;
+      }
+      changed = true;
+      const updatedDests = trip.destinations.map((dest) => {
+        if (!snapshotByDestId.has(dest.destinationId)) {
+          return dest;
+        }
+        return {
+          ...dest,
+          weatherSnapshot: snapshotByDestId.get(dest.destinationId),
+        };
+      });
+      return {
+        ...trip,
+        destinations: updatedDests,
+        items: trip.items,
+        updatedAt: nowIso,
+      };
+    });
+
+    if (changed) {
+      commitSuitcaseState({
+        ...current,
+        trips: nextTrips,
+        updatedAt: nowIso,
+      });
+    }
+  };
+
+  const handleAddSuitcaseWardrobeItems = (tripId, garments, options = {}) => {
+    if (!Array.isArray(garments) || garments.length === 0) {
+      return;
+    }
+    let working = suitcaseStateRef.current;
+    let didChange = false;
+    for (const garment of garments) {
+      const res = addWardrobeItemToTrip(working, tripId, garment, options);
+      if (res.state !== working) {
+        working = res.state;
+        didChange = true;
+      }
+    }
+    if (didChange) {
+      commitSuitcaseState(working);
+    }
+  };
+
+  const handleAddSuitcaseCustomItem = (tripId, payload) => {
+    const result = addCustomItemToTrip(suitcaseStateRef.current, tripId, payload);
+    if (result.added) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
+  const handleToggleSuitcaseItemPacked = (tripId, entryId) => {
+    const result = togglePackingItemPacked(
+      suitcaseStateRef.current,
+      tripId,
+      entryId
+    );
+    if (result.item) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
+  const handleRemoveSuitcaseItem = (tripId, entryId) => {
+    const result = removePackingItem(suitcaseStateRef.current, tripId, entryId);
+    if (result.removed) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
+  const handleReplaceSuitcaseItem = (
+    tripId,
+    entryIdToRemove,
+    replacementGarment,
+    options = {}
+  ) => {
+    const afterRemove = removePackingItem(
+      suitcaseStateRef.current,
+      tripId,
+      entryIdToRemove
+    );
+    const afterAdd = addWardrobeItemToTrip(
+      afterRemove.state,
+      tripId,
+      replacementGarment,
+      options
+    );
+    if (afterAdd.state !== suitcaseStateRef.current) {
+      commitSuitcaseState(afterAdd.state);
+    }
+  };
+
+  const handleMergeSuitcaseSuggestions = (tripId, suggestions) => {
+    const result = mergeSuggestedPackingItems(
+      suitcaseStateRef.current,
+      tripId,
+      suggestions
+    );
+    if (result.state !== suitcaseStateRef.current) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleSetSuitcaseLuggageSize = (tripId, sizeOrNull) => {
+    const result = setTripLuggageSize(
+      suitcaseStateRef.current,
+      tripId,
+      sizeOrNull
+    );
+    if (result.trip) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
+  const handleCreateSuitcaseTravelLook = (tripId, payload) => {
+    const result = createTravelLook(suitcaseStateRef.current, tripId, payload);
+    if (result.validation.valid && result.look) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleUpdateSuitcaseTravelLook = (tripId, lookId, patch) => {
+    const result = updateTravelLook(
+      suitcaseStateRef.current,
+      tripId,
+      lookId,
+      patch
+    );
+    if (result.validation.valid && result.look) {
+      commitSuitcaseState(result.state);
+    }
+    return result;
+  };
+
+  const handleDeleteSuitcaseTravelLook = (tripId, lookId) => {
+    const result = deleteTravelLook(suitcaseStateRef.current, tripId, lookId);
+    if (result.deleted) {
+      commitSuitcaseState(result.state);
+    }
+  };
+
   const renderDiscoverStack = () => {
     if (discoverRoute.screen === 'styleDetail') {
       const returnToExplore = discoverRoute.from === 'exploreStyles';
@@ -1007,19 +1305,95 @@ export default function MainTabShell({
         );
       case 'planner':
         return (
-          <OutfitPlannerScreen
-            outfitPlanner={outfitPlanner}
-            wardrobeItems={wardrobeItems}
-            savedOutfits={savedOutfits}
-            userStyleProfile={userStyleProfile}
-            personalColorProfile={personalColorProfile}
-            onAssignPlannedOutfit={handleAssignPlannedOutfit}
-            onUpdatePlannedOutfit={handleUpdatePlannedOutfit}
-            onRemovePlannedOutfit={handleRemovePlannedOutfit}
-            onCreateOutfit={handleCreateOutfit}
-            onOpenOutfitStudio={() => onSelectTab('studio')}
-            onOpenWardrobe={() => onSelectTab('wardrobe')}
-          />
+          <View style={styles.plannerWrapper}>
+            <View style={styles.plannerSwitchWrap}>
+              <View style={styles.plannerSwitchBar}>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: plannerSection === 'weekly' }}
+                  onPress={() => setPlannerSection('weekly')}
+                  style={[
+                    styles.plannerSwitchBtn,
+                    plannerSection === 'weekly' && styles.plannerSwitchBtnActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.plannerSwitchText,
+                      plannerSection === 'weekly' &&
+                        styles.plannerSwitchTextActive,
+                    ]}
+                  >
+                    Weekly Schedule
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: plannerSection === 'suitcase' }}
+                  onPress={() => setPlannerSection('suitcase')}
+                  style={[
+                    styles.plannerSwitchBtn,
+                    plannerSection === 'suitcase' &&
+                      styles.plannerSwitchBtnActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.plannerSwitchText,
+                      plannerSection === 'suitcase' &&
+                        styles.plannerSwitchTextActive,
+                    ]}
+                  >
+                    My Suitcase
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {plannerSection === 'suitcase' ? (
+              <SuitcaseScreen
+                suitcaseState={suitcaseState}
+                wardrobeItems={wardrobeItems}
+                userStyleProfile={userStyleProfile}
+                personalColorProfile={personalColorProfile}
+                onCreateTrip={handleCreateSuitcaseTrip}
+                onUpdateTrip={handleUpdateSuitcaseTrip}
+                onDeleteTrip={handleDeleteSuitcaseTrip}
+                onAddDestination={handleAddSuitcaseDestination}
+                onUpdateDestination={handleUpdateSuitcaseDestination}
+                onRemoveDestination={handleRemoveSuitcaseDestination}
+                onReorderDestinations={handleReorderSuitcaseDestinations}
+                onApplyWeatherSnapshots={handleApplySuitcaseWeatherSnapshots}
+                onAddWardrobeItems={handleAddSuitcaseWardrobeItems}
+                onAddCustomItem={handleAddSuitcaseCustomItem}
+                onTogglePackingItemPacked={handleToggleSuitcaseItemPacked}
+                onRemovePackingItem={handleRemoveSuitcaseItem}
+                onReplacePackingItem={handleReplaceSuitcaseItem}
+                onMergeSuggestedPackingItems={handleMergeSuitcaseSuggestions}
+                onSetTripLuggageSize={handleSetSuitcaseLuggageSize}
+                onCreateTravelLook={handleCreateSuitcaseTravelLook}
+                onUpdateTravelLook={handleUpdateSuitcaseTravelLook}
+                onDeleteTravelLook={handleDeleteSuitcaseTravelLook}
+                onOpenWardrobe={() => onSelectTab('wardrobe')}
+              />
+            ) : (
+              <OutfitPlannerScreen
+                outfitPlanner={outfitPlanner}
+                suitcaseTrips={suitcaseState?.trips || []}
+                wardrobeItems={wardrobeItems}
+                savedOutfits={savedOutfits}
+                userStyleProfile={userStyleProfile}
+                personalColorProfile={personalColorProfile}
+                onAssignPlannedOutfit={handleAssignPlannedOutfit}
+                onUpdatePlannedOutfit={handleUpdatePlannedOutfit}
+                onRemovePlannedOutfit={handleRemovePlannedOutfit}
+                onCreateOutfit={handleCreateOutfit}
+                onOpenOutfitStudio={() => onSelectTab('studio')}
+                onOpenWardrobe={() => onSelectTab('wardrobe')}
+              />
+            )}
+          </View>
         );
       case 'profile':
         return (
@@ -1390,5 +1764,45 @@ const styles = StyleSheet.create({
   studioLabelInactive: {
     color: COLORS.espresso,
     fontWeight: '600',
+  },
+  plannerWrapper: {
+    flex: 1,
+    backgroundColor: COLORS.ivory,
+  },
+  plannerSwitchWrap: {
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 6,
+    backgroundColor: COLORS.ivory,
+  },
+  plannerSwitchBar: {
+    flexDirection: 'row',
+    backgroundColor: '#EFE8DC',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    padding: 3,
+    maxWidth: 520,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  plannerSwitchBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plannerSwitchBtnActive: {
+    backgroundColor: COLORS.burgundy,
+  },
+  plannerSwitchText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.espresso,
+    letterSpacing: 0.2,
+  },
+  plannerSwitchTextActive: {
+    color: COLORS.white,
   },
 });

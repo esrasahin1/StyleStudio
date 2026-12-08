@@ -38,6 +38,11 @@ import {
   STYLE_PREFERENCE_OPTIONS,
 } from '../utils/userStyleProfileModel';
 import { getGarmentDisplayTitle } from '../utils/wardrobeModel';
+import {
+  CALENDAR_WEATHER_MODES,
+  getWeatherCodeDisplay,
+  resolveCalendarDayWeather,
+} from '../utils/weatherCalendarHelper';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -79,6 +84,7 @@ function formatOccasionDisplay(rawOccasion) {
 
 export default function OutfitPlannerScreen({
   outfitPlanner = null,
+  suitcaseTrips = [],
   wardrobeItems = [],
   savedOutfits = [],
   userStyleProfile = null,
@@ -498,6 +504,115 @@ export default function OutfitPlannerScreen({
     return { plannedDays, totalLooks, countByDate };
   }, [weekDays, outfitPlanner]);
 
+  // Resolve Suitcase travel weather for the visible 7-day strip and selected date
+  const weekWeatherByDate = useMemo(() => {
+    const map = {};
+    for (const day of weekDays) {
+      map[day.dateKey] = resolveCalendarDayWeather(day.dateKey, suitcaseTrips);
+    }
+    return map;
+  }, [weekDays, suitcaseTrips]);
+
+  const selectedDayWeather = useMemo(
+    () => resolveCalendarDayWeather(selectedDateKey, suitcaseTrips),
+    [selectedDateKey, suitcaseTrips]
+  );
+
+  const renderDestinationWeatherBlock = (entry, roleLabel = null) => {
+    if (!entry) {
+      return null;
+    }
+    const isLive = entry.mode === CALENDAR_WEATHER_MODES.DAILY_FORECAST;
+    const isSeasonal = entry.mode === CALENDAR_WEATHER_MODES.SEASONAL_ESTIMATE;
+    const isNeedsRefresh = entry.mode === CALENDAR_WEATHER_MODES.NEEDS_REFRESH;
+    const codeDisplay = isLive
+      ? getWeatherCodeDisplay(entry.weatherCode)
+      : null;
+
+    const hasMin = typeof entry.tempMinC === 'number';
+    const hasMax = typeof entry.tempMaxC === 'number';
+    const tempRangeText =
+      isLive && hasMin && hasMax
+        ? `${Math.round(entry.tempMinC)}–${Math.round(entry.tempMaxC)}°C`
+        : isLive && hasMax
+          ? `${Math.round(entry.tempMaxC)}°C`
+          : isLive && hasMin
+            ? `${Math.round(entry.tempMinC)}°C`
+            : '';
+
+    const badgeLabel = isLive
+      ? 'Live Forecast'
+      : isSeasonal
+        ? 'Seasonal Estimate'
+        : isNeedsRefresh
+          ? 'Daily Forecast Not Available'
+          : 'Unavailable';
+
+    return (
+      <View
+        key={`${entry.tripId || 'trip'}-${entry.destinationId || entry.shortName}-${roleLabel || 'stop'}`}
+        style={styles.weatherStopBlock}
+      >
+        <View style={styles.weatherStopTopRow}>
+          <View style={styles.weatherCityGroup}>
+            {roleLabel ? (
+              <Text style={styles.weatherRoleTag}>{roleLabel}</Text>
+            ) : null}
+            <Text style={styles.weatherCityName} numberOfLines={1}>
+              {entry.destinationName || entry.shortName}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.weatherStatusPill,
+              !isLive && styles.weatherStatusPillMuted,
+            ]}
+          >
+            <Text
+              style={[
+                styles.weatherStatusPillText,
+                !isLive && styles.weatherStatusPillTextMuted,
+              ]}
+            >
+              {badgeLabel}
+            </Text>
+          </View>
+        </View>
+
+        {isLive ? (
+          <View style={styles.weatherMetricsRow}>
+            <Text style={styles.weatherIconLarge}>
+              {codeDisplay?.icon || entry.icon || '•'}
+            </Text>
+            <Text style={styles.weatherTempRange}>{tempRangeText}</Text>
+            <Text style={styles.weatherConditionText} numberOfLines={1}>
+              {entry.conditionLabel || codeDisplay?.label || 'Forecast'}
+            </Text>
+            {typeof entry.precipitationProbMax === 'number' ? (
+              <Text style={styles.weatherRainText}>
+                · {entry.precipitationProbMax}% rain
+              </Text>
+            ) : null}
+          </View>
+        ) : isSeasonal ? (
+          <Text style={styles.weatherFallbackNote}>
+            Live daily forecast is unavailable for this travel date — seasonal
+            estimate only.
+          </Text>
+        ) : isNeedsRefresh ? (
+          <Text style={styles.weatherFallbackNote}>
+            Refresh weather in My Suitcase to load the daily forecast for this
+            stop.
+          </Text>
+        ) : (
+          <Text style={styles.weatherFallbackNote}>
+            Weather details are currently unavailable for this destination.
+          </Text>
+        )}
+      </View>
+    );
+  };
+
   const pickerTargetEntry = useMemo(() => {
     if (!pickerTargetEntryId) {
       return null;
@@ -599,12 +714,33 @@ export default function OutfitPlannerScreen({
             {weekDays.map((day) => {
               const isSelected = day.dateKey === selectedDateKey;
               const dayCount = weekStats.countByDate[day.dateKey] || 0;
+              const dayWeather = weekWeatherByDate[day.dateKey] || null;
+              const primaryWeather = dayWeather?.primary || null;
+              const isLiveDaily =
+                primaryWeather?.mode === CALENDAR_WEATHER_MODES.DAILY_FORECAST;
+              const compactHighTemp =
+                isLiveDaily && typeof primaryWeather.tempMaxC === 'number'
+                  ? `${Math.round(primaryWeather.tempMaxC)}°`
+                  : isLiveDaily && typeof primaryWeather.tempMinC === 'number'
+                    ? `${Math.round(primaryWeather.tempMinC)}°`
+                    : '';
+              const compactIcon = isLiveDaily
+                ? getWeatherCodeDisplay(primaryWeather.weatherCode).icon
+                : dayWeather?.isTransitDay
+                  ? '⇄'
+                  : primaryWeather?.mode ===
+                      CALENDAR_WEATHER_MODES.SEASONAL_ESTIMATE
+                    ? '✦'
+                    : dayWeather
+                      ? '•'
+                      : '';
+
               return (
                 <Pressable
                   key={day.dateKey}
                   accessibilityRole="button"
                   accessibilityState={{ selected: isSelected }}
-                  accessibilityLabel={`${day.shortLabel} ${day.monthLabel} ${day.dayOfMonth}${day.isToday ? ', today' : ''}${dayCount > 0 ? `, ${dayCount} ${dayCount === 1 ? 'outfit' : 'outfits'} planned` : ''}`}
+                  accessibilityLabel={`${day.shortLabel} ${day.monthLabel} ${day.dayOfMonth}${day.isToday ? ', today' : ''}${dayCount > 0 ? `, ${dayCount} ${dayCount === 1 ? 'outfit' : 'outfits'} planned` : ''}${dayWeather ? `, ${dayWeather.displayDestinationLabel}` : ''}`}
                   onPress={() => handleSelectDay(day.dateKey)}
                   style={({ pressed }) => [
                     styles.dayCell,
@@ -629,6 +765,20 @@ export default function OutfitPlannerScreen({
                   >
                     {day.dayOfMonth}
                   </Text>
+                  {dayWeather ? (
+                    <View style={styles.dayWeatherSlot}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.dayWeatherText,
+                          isSelected && styles.dayWeatherTextSelected,
+                        ]}
+                      >
+                        {compactIcon}
+                        {compactHighTemp ? ` ${compactHighTemp}` : ''}
+                      </Text>
+                    </View>
+                  ) : null}
                   <View style={styles.dayIndicatorSlot}>
                     {dayCount === 0 ? null : dayCount <= 3 ? (
                       <View style={styles.dayDotsRow}>
@@ -686,6 +836,48 @@ export default function OutfitPlannerScreen({
               </View>
             ) : null}
           </View>
+
+          {/* Travel Weather Detail Card (rendered only on destination dates) */}
+          {selectedDayWeather ? (
+            <View style={styles.dayWeatherCard}>
+              <View style={styles.dayWeatherCardHeader}>
+                <Text style={styles.dayWeatherEyebrow}>
+                  {selectedDayWeather.isTransitDay
+                    ? `TRANSIT DAY · ${selectedDayWeather.displayDestinationLabel}`
+                    : 'TRAVEL WEATHER'}
+                </Text>
+              </View>
+
+              {selectedDayWeather.isTransitDay &&
+              selectedDayWeather.departing &&
+              selectedDayWeather.arriving ? (
+                <View style={styles.weatherBlocksStack}>
+                  {renderDestinationWeatherBlock(
+                    selectedDayWeather.departing,
+                    'Departing'
+                  )}
+                  <View style={styles.weatherBlockDivider} />
+                  {renderDestinationWeatherBlock(
+                    selectedDayWeather.arriving,
+                    'Arriving'
+                  )}
+                </View>
+              ) : (
+                <View style={styles.weatherBlocksStack}>
+                  {selectedDayWeather.matches.map((match, idx) => (
+                    <View
+                      key={`${match.tripId || 't'}-${match.destinationId || idx}`}
+                    >
+                      {idx > 0 ? (
+                        <View style={styles.weatherBlockDivider} />
+                      ) : null}
+                      {renderDestinationWeatherBlock(match)}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : null}
 
           {plannedDay.count === 0 ? (
             <View style={styles.emptyDayBox}>
@@ -2413,5 +2605,120 @@ const styles = StyleSheet.create({
   },
   pressedTint: {
     backgroundColor: COLORS.pressedTint,
+  },
+  dayWeatherSlot: {
+    marginTop: 2,
+    minHeight: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayWeatherText: {
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: COLORS.espresso,
+    letterSpacing: -0.2,
+  },
+  dayWeatherTextSelected: {
+    color: COLORS.ivory,
+  },
+  dayWeatherCard: {
+    backgroundColor: COLORS.ivory,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    marginBottom: 14,
+  },
+  dayWeatherCardHeader: {
+    marginBottom: 6,
+  },
+  dayWeatherEyebrow: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+    color: COLORS.burgundy,
+    textTransform: 'uppercase',
+  },
+  weatherBlocksStack: {
+    gap: 8,
+  },
+  weatherBlockDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.sand,
+    marginVertical: 4,
+  },
+  weatherStopBlock: {
+    gap: 4,
+  },
+  weatherStopTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  weatherCityGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  weatherRoleTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.espressoMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  weatherCityName: {
+    flex: 1,
+    fontFamily: SERIF_FONT,
+    fontSize: 15,
+    color: COLORS.charcoal,
+  },
+  weatherStatusPill: {
+    backgroundColor: COLORS.burgundyTint,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  weatherStatusPillMuted: {
+    backgroundColor: COLORS.warningTint,
+  },
+  weatherStatusPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.burgundy,
+  },
+  weatherStatusPillTextMuted: {
+    color: COLORS.warning,
+  },
+  weatherMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  weatherIconLarge: {
+    fontSize: 14,
+  },
+  weatherTempRange: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.charcoal,
+  },
+  weatherConditionText: {
+    fontSize: 12.5,
+    color: COLORS.espresso,
+  },
+  weatherRainText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.burgundy,
+  },
+  weatherFallbackNote: {
+    fontSize: 12,
+    color: COLORS.espressoMuted,
+    lineHeight: 17,
   },
 });

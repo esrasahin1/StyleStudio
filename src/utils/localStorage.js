@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { validateAndNormalizeAvatarProfile } from './avatarProfileModel';
 import { validateAndNormalizeOutfit } from './outfitModel';
 import { validateAndNormalizeOutfitPlanner } from './outfitPlannerModel';
+import { validateAndNormalizeSuitcaseState } from './suitcaseModel';
 import { validateAndNormalizeUserStyleProfile } from './userStyleProfileModel';
 import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
 
@@ -14,6 +15,7 @@ export const STORAGE_KEYS = {
   AVATAR_PROFILE: '@stylestudio/avatarProfile',
   USER_STYLE_PROFILE: '@stylestudio/userStyleProfile',
   OUTFIT_PLANNER: '@stylestudio/outfitPlanner',
+  SUITCASE_TRIPS: '@stylestudio/suitcaseTrips',
 };
 
 /**
@@ -491,4 +493,29 @@ export async function saveOutfitPlanner(planner, storage = AsyncStorage) {
     return false;
   }
   return saveJson(STORAGE_KEYS.OUTFIT_PLANNER, clean, storage);
+}
+
+/**
+ * Validates and sanitizes the persisted Suitcase / Packing List state.
+ * Stores only lightweight JSON trip, destination, weather snapshot, and
+ * garmentId / custom essential references — never image binaries or file URIs.
+ */
+export function sanitizeSuitcaseTrips(raw) {
+  const result = validateAndNormalizeSuitcaseState(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.state : null;
+}
+
+export async function loadSuitcaseTrips(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.SUITCASE_TRIPS, null, storage);
+  return sanitizeSuitcaseTrips(stored);
+}
+
+export async function saveSuitcaseTrips(suitcaseState, storage = AsyncStorage) {
+  const clean = sanitizeSuitcaseTrips(suitcaseState);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.SUITCASE_TRIPS, clean, storage);
 }
