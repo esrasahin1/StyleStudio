@@ -462,3 +462,104 @@ test('9. Optional sleeveLength and garmentLength normalize safely and stay backw
   assert.equal(withInvalidMeta.sleeveLength, null);
   assert.equal(withInvalidMeta.garmentLength, null);
 });
+
+test('10. Expanded taxonomy types, Sneakers preservation, and multiple additional colors persist cleanly', async () => {
+  const topsTypes = taxonomy.WARDROBE_CATEGORY_MAP.tops.suggestedTypes;
+  const bottomsTypes = taxonomy.WARDROBE_CATEGORY_MAP.bottoms.suggestedTypes;
+  const shoesTypes = taxonomy.WARDROBE_CATEGORY_MAP.shoes.suggestedTypes;
+
+  assert.ok(topsTypes.includes('Fleece / Sweatshirt'));
+  assert.ok(bottomsTypes.includes('Joggers / Sweatpants'));
+  assert.ok(bottomsTypes.includes('Capri / Long Shorts'));
+  // Existing Sneakers preserved without duplicates
+  assert.equal(shoesTypes.filter((t) => t === 'Sneakers').length, 1);
+
+  // Create item with new type + multiple additional colors (deduped & capped at 3)
+  const fleece = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-fleece-1',
+      category: 'tops',
+      garmentType: 'Fleece / Sweatshirt',
+      mainColor: { hex: '#31363A', name: 'Slate' },
+      secondaryColors: ['#F4F1EC', '#8C9685', '#f4f1ec', '#B9B5AE', '#792F3D'],
+    })
+  );
+  assert.ok(fleece);
+  assert.equal(fleece.garmentType, 'Fleece / Sweatshirt');
+  assert.deepEqual(
+    fleece.secondaryColors.map((c) => c.hex),
+    ['#F4F1EC', '#8C9685', '#B9B5AE']
+  );
+
+  // Persistence round trip preserves new types alongside legacy records
+  const joggers = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-joggers-1',
+      category: 'bottoms',
+      garmentType: 'Joggers / Sweatpants',
+    })
+  );
+  const capri = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-capri-1',
+      category: 'bottoms',
+      garmentType: 'Capri / Long Shorts',
+    })
+  );
+
+  const mem = createMemoryStorage();
+  assert.equal(await storage.saveWardrobeItems([fleece, joggers, capri], mem), true);
+  const restored = await storage.loadWardrobeItems(mem);
+  assert.equal(restored.length, 3);
+  assert.equal(restored[0].garmentType, 'Fleece / Sweatshirt');
+  assert.equal(restored[0].secondaryColors.length, 3);
+  assert.equal(restored[1].garmentType, 'Joggers / Sweatpants');
+  assert.equal(restored[2].garmentType, 'Capri / Long Shorts');
+});
+
+test('11. Optional fit and styleTags normalize safely and stay backward-compatible with legacy records', async () => {
+  // Legacy record without fit or styleTags loads with safe defaults
+  const legacyRecord = {
+    id: 'w-legacy-fit',
+    schemaVersion: 1,
+    assetId: 'wardrobe-legacy-fit',
+    imageUri: makeValidInput().imageUri,
+    width: 1000,
+    height: 1200,
+    category: 'tops',
+    garmentType: 'T-Shirt',
+    mainColor: { hex: '#F5F0E8', name: 'Ivory', temperature: 'warm', isNeutral: true },
+    secondaryColors: [{ hex: '#233044', name: 'Navy' }],
+    isFavorite: false,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  const mem = createMemoryStorage({
+    [storage.STORAGE_KEYS.WARDROBE_ITEMS]: JSON.stringify([legacyRecord]),
+  });
+  const loadedLegacy = await storage.loadWardrobeItems(mem);
+  assert.equal(loadedLegacy.length, 1);
+  assert.equal(loadedLegacy[0].fit, null);
+  assert.deepEqual(loadedLegacy[0].styleTags, []);
+  assert.equal(loadedLegacy[0].secondaryColors.length, 1);
+
+  // New item with fit + styleTags (deduplicated, capped at 3, invalid values dropped)
+  const item = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-fit-style-1',
+      category: 'tops',
+      garmentType: 'Fleece / Sweatshirt',
+      fit: 'OVERSIZED',
+      styleTags: ['Streetwear', 'sporty', 'invalid-tag', 'STREETWEAR', 'casual', 'elegant'],
+    })
+  );
+  assert.ok(item);
+  assert.equal(item.fit, 'oversized');
+  assert.deepEqual(item.styleTags, ['streetwear', 'sporty', 'casual']);
+
+  assert.equal(await storage.saveWardrobeItems([item], mem), true);
+  const restored = await storage.loadWardrobeItems(mem);
+  assert.equal(restored[0].fit, 'oversized');
+  assert.deepEqual(restored[0].styleTags, ['streetwear', 'sporty', 'casual']);
+});

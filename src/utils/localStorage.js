@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { validateAndNormalizeAvatarProfile } from './avatarProfileModel';
 import { validateAndNormalizeOutfit } from './outfitModel';
+import { validateAndNormalizeOutfitPlanner } from './outfitPlannerModel';
+import { validateAndNormalizeUserStyleProfile } from './userStyleProfileModel';
 import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
 
 export const STORAGE_KEYS = {
@@ -10,6 +12,8 @@ export const STORAGE_KEYS = {
   WARDROBE_ITEMS: '@stylestudio/wardrobeItems',
   SAVED_OUTFITS: '@stylestudio/savedOutfits',
   AVATAR_PROFILE: '@stylestudio/avatarProfile',
+  USER_STYLE_PROFILE: '@stylestudio/userStyleProfile',
+  OUTFIT_PLANNER: '@stylestudio/outfitPlanner',
 };
 
 /**
@@ -437,4 +441,54 @@ export async function saveAvatarProfile(profile, storage = AsyncStorage) {
     return false;
   }
   return saveJson(STORAGE_KEYS.AVATAR_PROFILE, clean, storage);
+}
+
+/**
+ * Validates and sanitizes the persisted User Style Profile preferences.
+ * Stores only lightweight JSON preference arrays — drops unknown fields
+ * and never persists photos or image binaries.
+ */
+export function sanitizeUserStyleProfile(raw) {
+  const result = validateAndNormalizeUserStyleProfile(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.profile : null;
+}
+
+export async function loadUserStyleProfile(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.USER_STYLE_PROFILE, null, storage);
+  return sanitizeUserStyleProfile(stored);
+}
+
+export async function saveUserStyleProfile(profile, storage = AsyncStorage) {
+  const clean = sanitizeUserStyleProfile(profile);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.USER_STYLE_PROFILE, clean, storage);
+}
+
+/**
+ * Validates and sanitizes the persisted Outfit Planner schedule.
+ * Stores only YYYY-MM-DD date keys and stable outfitId references —
+ * never image binaries or file URIs.
+ */
+export function sanitizeOutfitPlanner(raw) {
+  const result = validateAndNormalizeOutfitPlanner(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.planner : null;
+}
+
+export async function loadOutfitPlanner(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.OUTFIT_PLANNER, null, storage);
+  return sanitizeOutfitPlanner(stored);
+}
+
+export async function saveOutfitPlanner(planner, storage = AsyncStorage) {
+  const clean = sanitizeOutfitPlanner(planner);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.OUTFIT_PLANNER, clean, storage);
 }

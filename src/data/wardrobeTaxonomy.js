@@ -14,6 +14,7 @@ export const WARDROBE_CATEGORIES = [
       'Tank Top',
       'Crop Top',
       'Knit Sweater',
+      'Fleece / Sweatshirt',
       'Turtleneck',
       'Camisole',
       'Polo',
@@ -29,6 +30,8 @@ export const WARDROBE_CATEGORIES = [
       'Midi Skirt',
       'Mini Skirt',
       'Shorts',
+      'Capri / Long Shorts',
+      'Joggers / Sweatpants',
       'Leggings',
     ],
   },
@@ -139,6 +142,30 @@ export const WARDROBE_TOP_LENGTH_IDS = WARDROBE_TOP_LENGTHS.map((l) => l.id);
 
 const WARDROBE_TOP_LENGTH_SET = new Set(WARDROBE_TOP_LENGTH_IDS);
 
+export const WARDROBE_FITS = [
+  { id: 'slim', label: 'Slim' },
+  { id: 'regular', label: 'Regular' },
+  { id: 'relaxed', label: 'Relaxed' },
+  { id: 'oversized', label: 'Oversized' },
+];
+
+export const WARDROBE_FIT_IDS = WARDROBE_FITS.map((f) => f.id);
+const WARDROBE_FIT_SET = new Set(WARDROBE_FIT_IDS);
+
+export const WARDROBE_STYLE_TAGS = [
+  { id: 'basic', label: 'Basic' },
+  { id: 'classic', label: 'Classic' },
+  { id: 'casual', label: 'Casual' },
+  { id: 'sporty', label: 'Sporty' },
+  { id: 'streetwear', label: 'Streetwear' },
+  { id: 'old-money', label: 'Old Money' },
+  { id: 'elegant', label: 'Elegant' },
+];
+
+export const WARDROBE_STYLE_TAG_IDS = WARDROBE_STYLE_TAGS.map((t) => t.id);
+const WARDROBE_STYLE_TAG_SET = new Set(WARDROBE_STYLE_TAG_IDS);
+export const MAX_WARDROBE_STYLE_TAGS = 3;
+
 export const WARDROBE_SOURCE_TYPES = {
   GALLERY: 'gallery',
   CAMERA: 'camera',
@@ -191,4 +218,35 @@ export function normalizeWardrobeTopLength(value) {
   }
   const clean = value.trim().toLowerCase();
   return WARDROBE_TOP_LENGTH_SET.has(clean) ? clean : null;
+}
+
+export function normalizeWardrobeFit(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const clean = value.trim().toLowerCase();
+  return WARDROBE_FIT_SET.has(clean) ? clean : null;
+}
+
+export function normalizeWardrobeStyleTags(rawTags) {
+  if (!Array.isArray(rawTags)) {
+    return [];
+  }
+  const seen = new Set();
+  const clean = [];
+  for (const entry of rawTags) {
+    if (clean.length >= MAX_WARDROBE_STYLE_TAGS) {
+      break;
+    }
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const normalized = entry.trim().toLowerCase();
+    if (!WARDROBE_STYLE_TAG_SET.has(normalized) || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    clean.push(normalized);
+  }
+  return clean;
 }

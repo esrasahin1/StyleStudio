@@ -13,10 +13,13 @@ import {
   View,
 } from 'react-native';
 import {
+  MAX_WARDROBE_STYLE_TAGS,
   WARDROBE_CATEGORIES,
   WARDROBE_CATEGORY_MAP,
+  WARDROBE_FITS,
   WARDROBE_SEASONS,
   WARDROBE_SLEEVE_LENGTHS,
+  WARDROBE_STYLE_TAGS,
   WARDROBE_TOP_LENGTHS,
 } from '../data/wardrobeTaxonomy';
 import {
@@ -89,6 +92,9 @@ export default function WardrobeItemFormModal({
   );
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [showColorPicker, setShowColorPicker] = useState(false);
+  const [showSecondaryColorPicker, setShowSecondaryColorPicker] =
+    useState(false);
+  const [secondaryPickerHex, setSecondaryPickerHex] = useState('#D5C5B2');
   const [showOptional, setShowOptional] = useState(false);
   const [secondaryHexDraft, setSecondaryHexDraft] = useState('');
   const [secondaryHexError, setSecondaryHexError] = useState('');
@@ -111,6 +117,8 @@ export default function WardrobeItemFormModal({
       pendingAssetRef.current = null;
       setScrollEnabled(true);
       setShowColorPicker(false);
+      setShowSecondaryColorPicker(false);
+      setSecondaryPickerHex('#D5C5B2');
       setShowOptional(hasPopulatedOptionalFields(nextInitial));
       setSecondaryHexDraft('');
       setSecondaryHexError('');
@@ -248,6 +256,42 @@ export default function WardrobeItemFormModal({
     });
   };
 
+  const handleToggleStyleTag = (tagId) => {
+    setFormState((prev) => {
+      const current = Array.isArray(prev.styleTags) ? prev.styleTags : [];
+      const exists = current.includes(tagId);
+      if (exists) {
+        return {
+          ...prev,
+          styleTags: current.filter((id) => id !== tagId),
+        };
+      }
+      if (current.length >= MAX_WARDROBE_STYLE_TAGS) {
+        return prev;
+      }
+      return {
+        ...prev,
+        styleTags: [...current, tagId],
+      };
+    });
+  };
+
+  const secondaryPickerInfo = useMemo(() => {
+    const normalized =
+      canonicalizeWardrobeHex(secondaryPickerHex) || '#D5C5B2';
+    const described = describeHexColor(normalized);
+    const isDuplicateMain = normalized === mainColorInfo.hex;
+    const isDuplicateSecondary = formState.secondaryColors.some(
+      (c) => c.hex === normalized
+    );
+    return {
+      hex: normalized,
+      name: described.name,
+      isDuplicate: isDuplicateMain || isDuplicateSecondary,
+      isDuplicateMain,
+    };
+  }, [secondaryPickerHex, mainColorInfo.hex, formState.secondaryColors]);
+
   const handleAddSecondaryColor = (rawHex) => {
     setSecondaryHexError('');
     const normalized = canonicalizeWardrobeHex(rawHex);
@@ -257,11 +301,18 @@ export default function WardrobeItemFormModal({
     }
     if (formState.secondaryColors.length >= MAX_SECONDARY_COLORS) {
       setSecondaryHexError(
-        `You can add up to ${MAX_SECONDARY_COLORS} secondary colors.`
+        `You can add up to ${MAX_SECONDARY_COLORS} additional colors.`
+      );
+      return;
+    }
+    if (normalized === mainColorInfo.hex) {
+      setSecondaryHexError(
+        'This color is already selected as the Main Color.'
       );
       return;
     }
     if (formState.secondaryColors.some((c) => c.hex === normalized)) {
+      setSecondaryHexError('This additional color is already added.');
       setSecondaryHexDraft('');
       return;
     }
@@ -771,7 +822,7 @@ export default function WardrobeItemFormModal({
                   <View>
                     <Text style={styles.sectionLabel}>OPTIONAL DETAILS</Text>
                     <Text style={styles.optionalSub}>
-                      Title, brand, subcategory, secondary colors, seasons,
+                      Fit, style vibe, title, brand, additional colors, seasons,
                       tags, notes
                     </Text>
                   </View>
@@ -807,6 +858,82 @@ export default function WardrobeItemFormModal({
                           : '♡ Mark as Favorite'}
                       </Text>
                     </Pressable>
+
+                    {/* Optional Fit (1-tap single select) */}
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.fieldLabel}>Fit (Optional)</Text>
+                      <View style={styles.chipWrap}>
+                        {WARDROBE_FITS.map((option) => {
+                          const active = formState.fit === option.id;
+                          return (
+                            <Pressable
+                              key={option.id}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Fit ${option.label}`}
+                              accessibilityState={{ selected: active }}
+                              onPress={() =>
+                                updateField('fit', active ? null : option.id)
+                              }
+                              style={({ pressed }) => [
+                                styles.suggestionChip,
+                                active && styles.suggestionChipActive,
+                                pressed && styles.pressed,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.suggestionChipText,
+                                  active && styles.suggestionChipTextActive,
+                                ]}
+                              >
+                                {option.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {/* Optional Style Vibe (1-tap multi select, up to 3) */}
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.fieldLabel}>
+                        Style Vibe (Optional ·{' '}
+                        {Array.isArray(formState.styleTags)
+                          ? formState.styleTags.length
+                          : 0}
+                        /{MAX_WARDROBE_STYLE_TAGS})
+                      </Text>
+                      <View style={styles.chipWrap}>
+                        {WARDROBE_STYLE_TAGS.map((option) => {
+                          const active =
+                            Array.isArray(formState.styleTags) &&
+                            formState.styleTags.includes(option.id);
+                          return (
+                            <Pressable
+                              key={option.id}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Style vibe ${option.label}`}
+                              accessibilityState={{ selected: active }}
+                              onPress={() => handleToggleStyleTag(option.id)}
+                              style={({ pressed }) => [
+                                styles.suggestionChip,
+                                active && styles.suggestionChipActive,
+                                pressed && styles.pressed,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.suggestionChipText,
+                                  active && styles.suggestionChipTextActive,
+                                ]}
+                              >
+                                {option.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
 
                     {/* Custom Title */}
                     <View style={styles.fieldGroup}>
@@ -847,10 +974,10 @@ export default function WardrobeItemFormModal({
                       />
                     </View>
 
-                    {/* Secondary Colors (Max 3) */}
+                    {/* Additional Colors (Max 3, persisted as secondaryColors) */}
                     <View style={styles.fieldGroup}>
                       <Text style={styles.fieldLabel}>
-                        Secondary Colors ({formState.secondaryColors.length}/
+                        Additional Colors ({formState.secondaryColors.length}/
                         {MAX_SECONDARY_COLORS})
                       </Text>
 
@@ -860,7 +987,7 @@ export default function WardrobeItemFormModal({
                             <Pressable
                               key={col.hex}
                               accessibilityRole="button"
-                              accessibilityLabel={`Remove secondary color ${col.name}`}
+                              accessibilityLabel={`Remove additional color ${col.name}`}
                               onPress={() =>
                                 handleRemoveSecondaryColor(col.hex)
                               }
@@ -889,7 +1016,7 @@ export default function WardrobeItemFormModal({
                                 <Pressable
                                   key={`sec-${swatch.hex}`}
                                   accessibilityRole="button"
-                                  accessibilityLabel={`Add ${swatch.name} as secondary color`}
+                                  accessibilityLabel={`Add ${swatch.name} as additional color`}
                                   onPress={() =>
                                     handleAddSecondaryColor(swatch.hex)
                                   }
@@ -906,6 +1033,114 @@ export default function WardrobeItemFormModal({
                             )}
                           </View>
 
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityState={{
+                              expanded: showSecondaryColorPicker,
+                            }}
+                            accessibilityLabel={
+                              showSecondaryColorPicker
+                                ? 'Hide Additional Color Picker'
+                                : 'Open Additional Color Picker'
+                            }
+                            onPress={() =>
+                              setShowSecondaryColorPicker((prev) => !prev)
+                            }
+                            style={({ pressed }) => [
+                              styles.secondaryPickerToggle,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <View style={styles.secondaryPickerToggleLeft}>
+                              <View
+                                style={[
+                                  styles.secondaryColorDot,
+                                  { backgroundColor: secondaryPickerInfo.hex },
+                                ]}
+                              />
+                              <Text style={styles.secondaryPickerToggleText}>
+                                {showSecondaryColorPicker
+                                  ? 'Hide Color Picker'
+                                  : 'Pick Custom Color'}
+                              </Text>
+                            </View>
+                            <Text style={styles.secondaryPickerToggleHex}>
+                              {secondaryPickerInfo.hex}
+                            </Text>
+                          </Pressable>
+
+                          {showSecondaryColorPicker ? (
+                            <View style={styles.secondaryPickerBox}>
+                              <RectangularColorPicker
+                                valueHex={secondaryPickerInfo.hex}
+                                onChangeHex={(hex) => {
+                                  setSecondaryPickerHex(hex);
+                                  setSecondaryHexError('');
+                                }}
+                                onGestureStart={() => setScrollEnabled(false)}
+                                onGestureEnd={() => setScrollEnabled(true)}
+                              />
+
+                              <View style={styles.secondaryPickerFooter}>
+                                <View style={styles.secondaryPickerPreview}>
+                                  <View
+                                    style={[
+                                      styles.secondaryPickerSwatch,
+                                      {
+                                        backgroundColor:
+                                          secondaryPickerInfo.hex,
+                                      },
+                                    ]}
+                                  />
+                                  <View>
+                                    <Text style={styles.secondaryPickerName}>
+                                      {secondaryPickerInfo.name}
+                                    </Text>
+                                    <Text style={styles.secondaryPickerHex}>
+                                      {secondaryPickerInfo.hex}
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityState={{
+                                    disabled: secondaryPickerInfo.isDuplicate,
+                                  }}
+                                  accessibilityLabel={
+                                    secondaryPickerInfo.isDuplicate
+                                      ? 'Color already selected'
+                                      : `Add ${secondaryPickerInfo.hex} to additional colors`
+                                  }
+                                  disabled={secondaryPickerInfo.isDuplicate}
+                                  onPress={() =>
+                                    handleAddSecondaryColor(
+                                      secondaryPickerInfo.hex
+                                    )
+                                  }
+                                  style={({ pressed }) => [
+                                    styles.secondaryPickerAddBtn,
+                                    secondaryPickerInfo.isDuplicate &&
+                                      styles.btnDisabled,
+                                    pressed &&
+                                      !secondaryPickerInfo.isDuplicate &&
+                                      styles.primaryPressed,
+                                  ]}
+                                >
+                                  <Text
+                                    style={styles.secondaryPickerAddBtnText}
+                                  >
+                                    {secondaryPickerInfo.isDuplicateMain
+                                      ? 'Main Color'
+                                      : secondaryPickerInfo.isDuplicate
+                                        ? 'Added'
+                                        : 'Add Color'}
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          ) : null}
+
                           <View style={styles.hexAddRow}>
                             <TextInput
                               value={secondaryHexDraft}
@@ -921,7 +1156,7 @@ export default function WardrobeItemFormModal({
                             />
                             <Pressable
                               accessibilityRole="button"
-                              accessibilityLabel="Add custom secondary color HEX"
+                              accessibilityLabel="Add custom additional color HEX"
                               onPress={() =>
                                 handleAddSecondaryColor(secondaryHexDraft)
                               }
@@ -1487,6 +1722,84 @@ const styles = StyleSheet.create({
   secondaryAddBlock: {
     gap: 10,
     marginTop: 4,
+  },
+  secondaryPickerToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: COLORS.espresso,
+    backgroundColor: COLORS.ivory,
+  },
+  secondaryPickerToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  secondaryPickerToggleText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.espresso,
+  },
+  secondaryPickerToggleHex: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+    color: COLORS.espressoMuted,
+  },
+  secondaryPickerBox: {
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.sand,
+    backgroundColor: COLORS.ivory,
+    gap: 10,
+  },
+  secondaryPickerFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  secondaryPickerPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  secondaryPickerSwatch: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.swatchBorder,
+  },
+  secondaryPickerName: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.charcoal,
+  },
+  secondaryPickerHex: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+    color: COLORS.espressoMuted,
+  },
+  secondaryPickerAddBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 4,
+    backgroundColor: COLORS.burgundy,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryPickerAddBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.ivory,
   },
   hexAddRow: {
     flexDirection: 'row',

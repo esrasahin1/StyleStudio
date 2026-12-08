@@ -34,7 +34,9 @@ import {
 import {
   loadAvatarProfile,
   loadJson,
+  loadOutfitPlanner,
   loadSavedOutfits,
+  loadUserStyleProfile,
   loadWardrobeItems,
   normalizeColorSignature,
   sanitizePersonalColorProfile,
@@ -44,7 +46,9 @@ import {
   sanitizeWardrobeItems,
   saveAvatarProfile,
   saveJson,
+  saveOutfitPlanner,
   saveSavedOutfits,
+  saveUserStyleProfile,
   saveWardrobeItems,
   STORAGE_KEYS,
 } from '../utils/localStorage';
@@ -53,6 +57,18 @@ import {
   toggleOutfitFavorite,
   updateOutfit,
 } from '../utils/outfitModel';
+import {
+  addOutfitToDate,
+  createEmptyOutfitPlanner,
+  hasOutfitPlannedOnDate,
+  removeOutfitFromDate,
+  replacePlannedOutfit,
+  updatePlannedEntry,
+} from '../utils/outfitPlannerModel';
+import {
+  createUserStyleProfile,
+  updateUserStyleProfile,
+} from '../utils/userStyleProfileModel';
 import {
   createWardrobeItem,
   toggleWardrobeItemFavorite,
@@ -171,19 +187,31 @@ export default function MainTabShell({
   const [wardrobeItems, setWardrobeItems] = useState([]);
   const [savedOutfits, setSavedOutfits] = useState([]);
   const [avatarProfile, setAvatarProfile] = useState(null);
+  const [userStyleProfile, setUserStyleProfile] = useState(() =>
+    createUserStyleProfile()
+  );
+  const [outfitPlanner, setOutfitPlanner] = useState(() =>
+    createEmptyOutfitPlanner()
+  );
   const savedRecolorExperimentsRef = useRef([]);
   const wardrobeItemsRef = useRef([]);
   const savedOutfitsRef = useRef([]);
   const avatarProfileRef = useRef(null);
+  const userStyleProfileRef = useRef(userStyleProfile);
+  const outfitPlannerRef = useRef(outfitPlanner);
   const hasHydratedWardrobeRef = useRef(false);
   const hasHydratedOutfitsRef = useRef(false);
   const hasSavedAvatarProfileInSessionRef = useRef(false);
+  const hasSavedUserStyleProfileInSessionRef = useRef(false);
+  const hasSavedOutfitPlannerInSessionRef = useRef(false);
   const writeQueueRef = useRef(Promise.resolve());
   const profileWriteQueueRef = useRef(Promise.resolve());
   const recolorWriteQueueRef = useRef(Promise.resolve());
   const wardrobeWriteQueueRef = useRef(Promise.resolve());
   const outfitsWriteQueueRef = useRef(Promise.resolve());
   const avatarWriteQueueRef = useRef(Promise.resolve());
+  const userStyleWriteQueueRef = useRef(Promise.resolve());
+  const outfitPlannerWriteQueueRef = useRef(Promise.resolve());
   const deletedIdsRef = useRef(new Set());
   const deletedRecolorIdsRef = useRef(new Set());
   const deletedWardrobeIdsRef = useRef(new Set());
@@ -225,6 +253,18 @@ export default function MainTabShell({
   const persistAvatarProfile = (nextProfile) => {
     avatarWriteQueueRef.current = avatarWriteQueueRef.current
       .then(() => saveAvatarProfile(nextProfile))
+      .catch(() => false);
+  };
+
+  const persistUserStyleProfile = (nextProfile) => {
+    userStyleWriteQueueRef.current = userStyleWriteQueueRef.current
+      .then(() => saveUserStyleProfile(nextProfile))
+      .catch(() => false);
+  };
+
+  const persistOutfitPlanner = (nextPlanner) => {
+    outfitPlannerWriteQueueRef.current = outfitPlannerWriteQueueRef.current
+      .then(() => saveOutfitPlanner(nextPlanner))
       .catch(() => false);
   };
 
@@ -361,12 +401,36 @@ export default function MainTabShell({
       }
     }
 
+    async function hydrateUserStyleProfile() {
+      const restoredStyleProfile = await loadUserStyleProfile();
+      if (!isMounted || hasSavedUserStyleProfileInSessionRef.current) {
+        return;
+      }
+      if (restoredStyleProfile) {
+        userStyleProfileRef.current = restoredStyleProfile;
+        setUserStyleProfile(restoredStyleProfile);
+      }
+    }
+
+    async function hydrateOutfitPlanner() {
+      const restoredPlanner = await loadOutfitPlanner();
+      if (!isMounted || hasSavedOutfitPlannerInSessionRef.current) {
+        return;
+      }
+      if (restoredPlanner) {
+        outfitPlannerRef.current = restoredPlanner;
+        setOutfitPlanner(restoredPlanner);
+      }
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
     hydrateWardrobeItems();
     hydrateSavedOutfits();
     hydrateAvatarProfile();
+    hydrateUserStyleProfile();
+    hydrateOutfitPlanner();
     return () => {
       isMounted = false;
     };
@@ -389,9 +453,12 @@ export default function MainTabShell({
   };
 
   const handleCreateStyleWithWardrobe = (styleItem) => {
-    setSelectedStudioStyle(styleItem);
-    setDiscoverRoute({ screen: 'home' });
-    onSelectTab('studio');
+    setDiscoverRoute({
+      screen: 'aiStylist',
+      initialStyleId: styleItem && styleItem.id ? styleItem.id : null,
+      fromStyleItem: styleItem || null,
+      fromOrigin: discoverRoute.from || 'home',
+    });
   };
 
   const handleSaveColorMatch = (entry) => {
@@ -659,6 +726,111 @@ export default function MainTabShell({
     return nextProfile;
   };
 
+  const handleSaveUserStyleProfile = (profileOrPatch) => {
+    const nextProfile = userStyleProfileRef.current
+      ? updateUserStyleProfile(userStyleProfileRef.current, profileOrPatch)
+      : createUserStyleProfile(profileOrPatch);
+    if (!nextProfile) {
+      return null;
+    }
+    hasSavedUserStyleProfileInSessionRef.current = true;
+    userStyleProfileRef.current = nextProfile;
+    setUserStyleProfile(nextProfile);
+    persistUserStyleProfile(nextProfile);
+    return nextProfile;
+  };
+
+  const handleAssignPlannedOutfit = (assignment) => {
+    if (!assignment || typeof assignment !== 'object') {
+      return { ok: false, planner: null, entry: null, reason: 'invalid_input' };
+    }
+
+    if (assignment.entryId) {
+      if (
+        hasOutfitPlannedOnDate(
+          outfitPlannerRef.current,
+          assignment.dateKey,
+          assignment.outfitId,
+          { excludeEntryId: assignment.entryId }
+        )
+      ) {
+        return {
+          ok: false,
+          planner: null,
+          entry: null,
+          reason: 'duplicate_outfit',
+        };
+      }
+      const nextPlanner = replacePlannedOutfit(
+        outfitPlannerRef.current,
+        assignment.dateKey,
+        assignment.outfitId,
+        assignment.entryId
+      );
+      if (!nextPlanner) {
+        return {
+          ok: false,
+          planner: null,
+          entry: null,
+          reason: 'invalid_input',
+        };
+      }
+      hasSavedOutfitPlannerInSessionRef.current = true;
+      outfitPlannerRef.current = nextPlanner;
+      setOutfitPlanner(nextPlanner);
+      persistOutfitPlanner(nextPlanner);
+      return { ok: true, planner: nextPlanner, entry: null, reason: null };
+    }
+
+    const result = addOutfitToDate(outfitPlannerRef.current, assignment);
+    if (!result.ok || !result.planner) {
+      return {
+        ok: false,
+        planner: null,
+        entry: null,
+        reason: result.reason || 'invalid_input',
+      };
+    }
+    hasSavedOutfitPlannerInSessionRef.current = true;
+    outfitPlannerRef.current = result.planner;
+    setOutfitPlanner(result.planner);
+    persistOutfitPlanner(result.planner);
+    return result;
+  };
+
+  const handleUpdatePlannedOutfit = (dateKey, patch, entryId = null) => {
+    const nextPlanner = updatePlannedEntry(
+      outfitPlannerRef.current,
+      dateKey,
+      patch,
+      entryId
+    );
+    if (!nextPlanner) {
+      return null;
+    }
+    hasSavedOutfitPlannerInSessionRef.current = true;
+    outfitPlannerRef.current = nextPlanner;
+    setOutfitPlanner(nextPlanner);
+    persistOutfitPlanner(nextPlanner);
+    return nextPlanner;
+  };
+
+  const handleRemovePlannedOutfit = (dateKey, entryId = null) => {
+    const nextPlanner = removeOutfitFromDate(
+      outfitPlannerRef.current,
+      dateKey,
+      entryId
+    );
+    if (!nextPlanner) {
+      return null;
+    }
+    hasSavedOutfitPlannerInSessionRef.current = true;
+    outfitPlannerRef.current = nextPlanner;
+    setOutfitPlanner(nextPlanner);
+    persistOutfitPlanner(nextPlanner);
+    return nextPlanner;
+  };
+
   const renderDiscoverStack = () => {
     if (discoverRoute.screen === 'styleDetail') {
       const returnToExplore = discoverRoute.from === 'exploreStyles';
@@ -759,8 +931,30 @@ export default function MainTabShell({
     }
 
     if (discoverRoute.screen === 'aiStylist') {
+      const returnStyleItem = discoverRoute.fromStyleItem || null;
       return (
-        <AiStylistScreen onBack={() => setDiscoverRoute({ screen: 'home' })} />
+        <AiStylistScreen
+          onBack={() =>
+            setDiscoverRoute(
+              returnStyleItem
+                ? {
+                    screen: 'styleDetail',
+                    styleItem: returnStyleItem,
+                    from: discoverRoute.fromOrigin || 'home',
+                  }
+                : { screen: 'home' }
+            )
+          }
+          backLabel={returnStyleItem ? returnStyleItem.name : 'Discover'}
+          initialStyleId={discoverRoute.initialStyleId || null}
+          wardrobeItems={wardrobeItems}
+          savedOutfits={savedOutfits}
+          userStyleProfile={userStyleProfile}
+          personalColorProfile={personalColorProfile}
+          onCreateOutfit={handleCreateOutfit}
+          onOpenOutfitStudio={() => onSelectTab('studio')}
+          onOpenWardrobe={() => onSelectTab('wardrobe')}
+        />
       );
     }
 
@@ -812,11 +1006,28 @@ export default function MainTabShell({
           />
         );
       case 'planner':
-        return <OutfitPlannerScreen />;
+        return (
+          <OutfitPlannerScreen
+            outfitPlanner={outfitPlanner}
+            wardrobeItems={wardrobeItems}
+            savedOutfits={savedOutfits}
+            userStyleProfile={userStyleProfile}
+            personalColorProfile={personalColorProfile}
+            onAssignPlannedOutfit={handleAssignPlannedOutfit}
+            onUpdatePlannedOutfit={handleUpdatePlannedOutfit}
+            onRemovePlannedOutfit={handleRemovePlannedOutfit}
+            onCreateOutfit={handleCreateOutfit}
+            onOpenOutfitStudio={() => onSelectTab('studio')}
+            onOpenWardrobe={() => onSelectTab('wardrobe')}
+          />
+        );
       case 'profile':
         return (
           <ProfileScreen
             isGuest={isGuest}
+            userStyleProfile={userStyleProfile}
+            personalColorProfile={personalColorProfile}
+            onSaveUserStyleProfile={handleSaveUserStyleProfile}
             onNavigateToCreateAccount={onNavigateToCreateAccount}
             onNavigateToSignIn={onNavigateToSignIn}
             onReturnToWelcome={onReturnToWelcome}

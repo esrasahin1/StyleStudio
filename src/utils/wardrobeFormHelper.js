@@ -4,7 +4,9 @@
 import {
   isValidWardrobeCategory,
   normalizeWardrobeCategory,
+  normalizeWardrobeFit,
   normalizeWardrobeSleeveLength,
+  normalizeWardrobeStyleTags,
   normalizeWardrobeTopLength,
 } from '../data/wardrobeTaxonomy';
 import { describeHexColor } from './colorHarmonyGenerator';
@@ -36,6 +38,8 @@ export function createInitialWardrobeFormState(initialItem = null) {
       garmentType: '',
       sleeveLength: null,
       garmentLength: null,
+      fit: null,
+      styleTags: [],
       mainColorHex: DEFAULT_WARDROBE_COLOR_HEX,
       title: '',
       brand: '',
@@ -65,6 +69,8 @@ export function createInitialWardrobeFormState(initialItem = null) {
         : '',
     sleeveLength: normalizeWardrobeSleeveLength(initialItem.sleeveLength),
     garmentLength: normalizeWardrobeTopLength(initialItem.garmentLength),
+    fit: normalizeWardrobeFit(initialItem.fit),
+    styleTags: normalizeWardrobeStyleTags(initialItem.styleTags),
     mainColorHex:
       canonicalizeWardrobeHex(
         initialItem.mainColor && initialItem.mainColor.hex
@@ -95,6 +101,8 @@ export function hasPopulatedOptionalFields(formState) {
     (formState.title && formState.title.trim()) ||
       (formState.brand && formState.brand.trim()) ||
       (formState.subcategory && formState.subcategory.trim()) ||
+      Boolean(formState.fit) ||
+      (Array.isArray(formState.styleTags) && formState.styleTags.length > 0) ||
       (Array.isArray(formState.secondaryColors) &&
         formState.secondaryColors.length > 0) ||
       (Array.isArray(formState.seasons) && formState.seasons.length > 0) ||
@@ -183,6 +191,8 @@ export function buildWardrobeSubmitPayload(formState, initialItem = null) {
       category === 'tops'
         ? normalizeWardrobeTopLength(formState.garmentLength)
         : null,
+    fit: normalizeWardrobeFit(formState.fit),
+    styleTags: normalizeWardrobeStyleTags(formState.styleTags),
     mainColor,
     title: typeof formState.title === 'string' ? formState.title.trim() : '',
     brand: typeof formState.brand === 'string' ? formState.brand.trim() : '',

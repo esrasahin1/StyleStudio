@@ -406,3 +406,55 @@ test('9. Tops sleeveLength and garmentLength persist across Add/Edit while other
   assert.equal(nonTopPayload.sleeveLength, null);
   assert.equal(nonTopPayload.garmentLength, null);
 });
+
+test('10. Optional fit and styleTags remain optional on Add and persist cleanly across Edit & reopen', () => {
+  const pendingAsset = {
+    assetId: 'wardrobe-fit-asset',
+    imageUri: DOC_IMG_NEW,
+    thumbnailUri: DOC_THUMB_NEW,
+    width: 1152,
+    height: 1536,
+    sourceType: 'gallery',
+  };
+
+  // Add mode without fit/styleTags succeeds cleanly with null / []
+  const minimalState = {
+    ...formHelper.createInitialWardrobeFormState(null),
+    pendingAsset,
+    category: 'bottoms',
+    garmentType: 'Joggers / Sweatpants',
+    mainColorHex: '#31363A',
+  };
+  assert.equal(formHelper.validateWardrobeFormState(minimalState).valid, true);
+  const minimalPayload = formHelper.buildWardrobeSubmitPayload(minimalState, null);
+  assert.equal(minimalPayload.fit, null);
+  assert.deepEqual(minimalPayload.styleTags, []);
+
+  // Add mode with fit + styleTags persists and reopens in Edit mode
+  const taggedPayload = formHelper.buildWardrobeSubmitPayload(
+    {
+      ...minimalState,
+      fit: 'relaxed',
+      styleTags: ['sporty', 'casual'],
+    },
+    null
+  );
+  const created = wardrobeModel.createWardrobeItem(taggedPayload);
+  assert.ok(created);
+  assert.equal(created.fit, 'relaxed');
+  assert.deepEqual(created.styleTags, ['sporty', 'casual']);
+
+  const reopened = formHelper.createInitialWardrobeFormState(created);
+  assert.equal(reopened.fit, 'relaxed');
+  assert.deepEqual(reopened.styleTags, ['sporty', 'casual']);
+  assert.equal(formHelper.hasPopulatedOptionalFields(reopened), true);
+
+  // Edit mode updates fit & styleTags cleanly
+  const editPatch = formHelper.buildWardrobeSubmitPayload(
+    { ...reopened, fit: 'oversized', styleTags: ['streetwear'] },
+    created
+  );
+  const updated = wardrobeModel.updateWardrobeItem(created, editPatch);
+  assert.equal(updated.fit, 'oversized');
+  assert.deepEqual(updated.styleTags, ['streetwear']);
+});
