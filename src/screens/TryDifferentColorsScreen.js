@@ -26,6 +26,7 @@ import {
 import {
   captureGarmentWithCamera,
   pickGarmentFromGallery,
+  prepareWardrobeGarmentRef,
 } from '../services/imageProcessing/imageInputService';
 import { preprocessGarmentImage } from '../services/imageProcessing/imagePreprocessor';
 import {
@@ -68,6 +69,8 @@ const TOLERANCE_LEVELS = SEGMENTATION_CONFIG.tolerancePresets;
 
 export default function TryDifferentColorsScreen({
   onBack,
+  backLabel = 'Discover',
+  initialWardrobeItem = null,
   savedExperiments = [],
   wardrobeItems = [],
   onSaveExperiment,
@@ -83,6 +86,7 @@ export default function TryDifferentColorsScreen({
   const isSaveCommittingRef = useRef(false);
   const savedExperimentsRef = useRef(savedExperiments);
   const wardrobeItemsRef = useRef(wardrobeItems);
+  const initialWardrobeItemRef = useRef(initialWardrobeItem);
   const recolorReqIdRef = useRef(0);
   const pendingRecolorRef = useRef(null);
   const recolorThrottleTimerRef = useRef(null);
@@ -90,6 +94,7 @@ export default function TryDifferentColorsScreen({
 
   savedExperimentsRef.current = savedExperiments;
   wardrobeItemsRef.current = wardrobeItems;
+  initialWardrobeItemRef.current = initialWardrobeItem;
 
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [stage, setStage] = useState('select'); // 'select' | 'recolor' | 'compare'
@@ -162,6 +167,93 @@ export default function TryDifferentColorsScreen({
       }
     };
   }, []);
+
+  // Auto-prepare and load an initial My Wardrobe garment when launched from WardrobeDetailModal
+  const initialWardrobeItemId =
+    initialWardrobeItem && initialWardrobeItem.id
+      ? initialWardrobeItem.id
+      : null;
+
+  useEffect(() => {
+    const item = initialWardrobeItemRef.current;
+    if (!initialWardrobeItemId || !item) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadInitialWardrobeGarment = async () => {
+      if (isBusyOpRef.current) {
+        return;
+      }
+      isBusyOpRef.current = true;
+      const token = ++sessionTokenRef.current;
+
+      setErrorMessage('');
+      setStatusMessage('');
+      setBusyMessage('Preparing wardrobe garment...');
+      try {
+        const res = await prepareWardrobeGarmentRef(item);
+        if (cancelled || !isMountedRef.current || sessionTokenRef.current !== token) {
+          if (res && res.status === 'ok' && res.asset) {
+            cleanupUnsavedAsset(res.asset);
+          }
+          return;
+        }
+        if (res.status !== 'ok' || !res.asset) {
+          setErrorMessage(
+            res.error ||
+              'Could not prepare this wardrobe photo. You can return to Wardrobe or choose another photo.'
+          );
+          return;
+        }
+
+        const previousUnsaved = unsavedSessionAssetRef.current;
+        unsavedSessionAssetRef.current = res.asset;
+        if (previousUnsaved && previousUnsaved.id !== res.asset.id) {
+          cleanupUnsavedAsset(previousUnsaved);
+        }
+
+        setActiveAsset(res.asset);
+        setOriginalCompareUri(null);
+        setStage('select');
+        setTool('tap');
+        setMaskCoverage(0);
+        setCanUndo(false);
+        setHasAppliedColor(false);
+        setPreviewDataUri(null);
+
+        await loadAssetIntoCanvas(res.asset, {
+          showMaskOverlay: true,
+          sessionToken: token,
+        });
+        if (cancelled || !isMountedRef.current || sessionTokenRef.current !== token) {
+          return;
+        }
+        setStatusMessage(
+          'Tap the garment to select it, then refine with Brush or Eraser if needed.'
+        );
+      } catch (err) {
+        if (!cancelled && isMountedRef.current && sessionTokenRef.current === token) {
+          setErrorMessage(
+            err && err.message
+              ? err.message
+              : 'Unable to prepare this wardrobe photo. You can return to Wardrobe or choose another photo.'
+          );
+        }
+      } finally {
+        isBusyOpRef.current = false;
+        if (!cancelled && isMountedRef.current && sessionTokenRef.current === token) {
+          setBusyMessage('');
+        }
+      }
+    };
+
+    loadInitialWardrobeGarment();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialWardrobeItemId]);
 
   const dispatchRecolorNow = (hex, options = {}) => {
     if (!canvasRef.current) return;
@@ -670,10 +762,10 @@ export default function TryDifferentColorsScreen({
       bounces={false}
     >
       <View style={styles.container}>
-        {/* Back to Discover */}
+        {/* Back navigation */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Back to Discover"
+          accessibilityLabel={`Back to ${backLabel}`}
           onPress={onBack}
           hitSlop={10}
           style={({ pressed }) => [
@@ -682,7 +774,7 @@ export default function TryDifferentColorsScreen({
           ]}
         >
           <Text style={styles.backArrow}>←</Text>
-          <Text style={styles.backText}>Discover</Text>
+          <Text style={styles.backText}>{backLabel}</Text>
         </Pressable>
 
         {/* Header */}
@@ -759,8 +851,8 @@ export default function TryDifferentColorsScreen({
             </Text>
             <View style={styles.futureTag}>
               <Text style={styles.futureTagText}>
-                My Wardrobe photo selection will connect here automatically once
-                My Wardrobe is enabled.
+                You can also launch Try Different Colors directly from any
+                garment in My Wardrobe.
               </Text>
             </View>
           </View>

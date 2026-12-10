@@ -595,28 +595,45 @@ export function planUnsavedRecolorSessionCleanup(
     return { urisToDelete: [], preservedReasons: [] };
   }
 
-  if (
-    unsavedAsset.source === IMAGE_SOURCES.WARDROBE ||
-    Boolean(unsavedAsset.wardrobeItemId)
-  ) {
-    return {
-      urisToDelete: [],
-      preservedReasons: ['wardrobe_source_protected'],
-    };
-  }
-
   const experiments = Array.isArray(savedExperiments) ? savedExperiments : [];
   const wardrobe = Array.isArray(wardrobeItems) ? wardrobeItems : [];
-  const candidates = Array.from(
-    new Set(
-      [unsavedAsset.originalUri, unsavedAsset.workingUri].filter(
-        (u) => typeof u === 'string' && u.trim().length > 0
-      )
-    )
-  );
+  const isWardrobeSource =
+    unsavedAsset.source === IMAGE_SOURCES.WARDROBE ||
+    Boolean(unsavedAsset.wardrobeItemId);
+
+  const originalUri =
+    typeof unsavedAsset.originalUri === 'string'
+      ? unsavedAsset.originalUri.trim()
+      : '';
+  const workingUri =
+    typeof unsavedAsset.workingUri === 'string'
+      ? unsavedAsset.workingUri.trim()
+      : '';
 
   const urisToDelete = [];
   const preservedReasons = [];
+
+  if (isWardrobeSource) {
+    // Always protect the wardrobe item's original image unconditionally
+    preservedReasons.push('wardrobe_source_protected');
+
+    // Reclaim only a separate persistent workingUri if unreferenced
+    if (workingUri && workingUri !== originalUri) {
+      if (isUriReferencedByExperiments(workingUri, experiments)) {
+        preservedReasons.push('referenced_by_saved_experiment');
+      } else if (isUriReferencedByWardrobe(workingUri, wardrobe)) {
+        preservedReasons.push('referenced_by_wardrobe_item');
+      } else {
+        urisToDelete.push(workingUri);
+      }
+    }
+
+    return { urisToDelete, preservedReasons };
+  }
+
+  const candidates = Array.from(
+    new Set([originalUri, workingUri].filter((u) => u.length > 0))
+  );
 
   for (const uri of candidates) {
     if (isUriReferencedByExperiments(uri, experiments)) {

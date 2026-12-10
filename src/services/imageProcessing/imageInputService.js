@@ -469,16 +469,27 @@ export async function importWardrobePhotoFromUri(
 }
 
 /**
- * My Wardrobe adapter for Try Different Colors: references the existing
- * wardrobe image URI directly without duplicating the original file on disk.
- * Uses wardrobeItem.imageUri (Phase 1 model) with originalUri fallback.
+ * My Wardrobe adapter for Try Different Colors:
+ * - References the existing wardrobe image URI directly as immutable originalUri
+ *   without duplicating or modifying the wardrobe file.
+ * - Generates a separate normalized 1536px JPEG working copy and persists it
+ *   under Paths.document/stylestudio/media/working/ with a unique session ID.
+ * - Cleans temporary ImageManipulator cache files in finally.
+ * - Rolls back only newly created working files on failure; never deletes sourceUri.
  */
 export async function prepareWardrobeGarmentRef(wardrobeItem, deps = {}) {
   const preprocess = deps.preprocessGarmentImage || preprocessGarmentImage;
+  const saveWorking =
+    deps.persistRecolorWorkingImage || persistRecolorWorkingImage;
+  const checkPersistent =
+    deps.isPersistentDocumentUri || isPersistentDocumentUri;
+  const cleanup = deps.cleanupTempFiles || cleanupTempFiles;
+  const makeAssetId = deps.generateAssetId || generateAssetId;
+
   const sourceUri =
     wardrobeItem && (wardrobeItem.imageUri || wardrobeItem.originalUri);
 
-  if (!wardrobeItem || !sourceUri) {
+  if (!wardrobeItem || typeof sourceUri !== 'string' || !sourceUri.trim()) {
     return {
       status: 'error',
       error: 'Selected wardrobe item does not have a valid image.',
@@ -486,23 +497,85 @@ export async function prepareWardrobeGarmentRef(wardrobeItem, deps = {}) {
     };
   }
 
-  const processed = await preprocess({
-    uri: sourceUri,
-    width: wardrobeItem.width,
-    height: wardrobeItem.height,
-  });
+  const cleanSourceUri = sourceUri.trim();
+  const workingSessionId = makeAssetId('wardrobe-work');
+  const createdPersistentUris = [];
+  const tempFilesToClean = [];
 
-  const asset = createImageAssetRef({
-    id: wardrobeItem.assetId || `wardrobe-${wardrobeItem.id}`,
-    originalUri: sourceUri,
-    workingUri: processed.workingUri,
-    width: processed.width,
-    height: processed.height,
-    source: IMAGE_SOURCES.WARDROBE,
-    wardrobeItemId: wardrobeItem.id,
-  });
+  try {
+    const processed = await preprocess({
+      uri: cleanSourceUri,
+      width: wardrobeItem.width,
+      height: wardrobeItem.height,
+    });
 
-  return { status: 'ok', error: null, asset };
+    if (
+      processed &&
+      processed.workingUri &&
+      processed.workingUri !== cleanSourceUri
+    ) {
+      tempFilesToClean.push(processed.workingUri);
+    }
+
+    if (
+      !processed ||
+      !processed.workingUri ||
+      !Number.isFinite(processed.width) ||
+      !Number.isFinite(processed.height) ||
+      processed.width < 1 ||
+      processed.height < 1
+    ) {
+      throw new Error('Could not process this wardrobe photo for recoloring.');
+    }
+
+    const persistentWorkingUri = await saveWorking(
+      processed.workingUri,
+      workingSessionId
+    );
+    if (!persistentWorkingUri || !checkPersistent(persistentWorkingUri)) {
+      if (persistentWorkingUri && persistentWorkingUri !== cleanSourceUri) {
+        createdPersistentUris.push(persistentWorkingUri);
+      }
+      throw new Error(
+        'Failed to store normalized working image in persistent local storage.'
+      );
+    }
+    createdPersistentUris.push(persistentWorkingUri);
+
+    const asset = createImageAssetRef({
+      id: wardrobeItem.assetId || `wardrobe-${wardrobeItem.id}`,
+      originalUri: cleanSourceUri,
+      workingUri: persistentWorkingUri,
+      width: processed.width,
+      height: processed.height,
+      source: IMAGE_SOURCES.WARDROBE,
+      wardrobeItemId: wardrobeItem.id,
+    });
+
+    return { status: 'ok', error: null, asset };
+  } catch (err) {
+    const rollbackUris = createdPersistentUris.filter(
+      (uri) => uri && uri !== cleanSourceUri
+    );
+    if (rollbackUris.length > 0) {
+      cleanup(rollbackUris);
+    }
+    return {
+      status: 'error',
+      error:
+        err && err.message
+          ? err.message
+          : 'Could not prepare this wardrobe photo for recoloring.',
+      asset: null,
+    };
+  } finally {
+    const safeTempUris = tempFilesToClean.filter(
+      (uri) => uri && uri !== cleanSourceUri
+    );
+    if (safeTempUris.length > 0) {
+      cleanup(safeTempUris);
+    }
+  }
 }
 
 /**

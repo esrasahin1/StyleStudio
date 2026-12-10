@@ -215,6 +215,7 @@ export default function MainTabShell({
   const isCompactScreen = width < 360 || height < 720;
 
   const [discoverRoute, setDiscoverRoute] = useState({ screen: 'home' });
+  const [wardrobeRoute, setWardrobeRoute] = useState({ screen: 'home' });
   const [profileRoute, setProfileRoute] = useState({ screen: 'profile' });
   const [selectedStudioStyle, setSelectedStudioStyle] = useState(null);
   const [savedColorMatches, setSavedColorMatches] = useState([]);
@@ -804,6 +805,9 @@ export default function MainTabShell({
     if (tabKey === 'discover') {
       setDiscoverRoute({ screen: 'home' });
     }
+    if (tabKey === 'wardrobe') {
+      setWardrobeRoute({ screen: 'home' });
+    }
     if (tabKey === 'profile') {
       setProfileRoute({ screen: 'profile' });
     }
@@ -817,6 +821,13 @@ export default function MainTabShell({
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
+        if (
+          activeTab === 'wardrobe' &&
+          wardrobeRoute.screen === 'tryDifferentColors'
+        ) {
+          setWardrobeRoute({ screen: 'home' });
+          return true;
+        }
         if (activeTab !== 'profile') {
           return false;
         }
@@ -832,7 +843,7 @@ export default function MainTabShell({
       }
     );
     return () => subscription.remove();
-  }, [activeTab, profileRoute.screen]);
+  }, [activeTab, profileRoute.screen, wardrobeRoute.screen]);
 
   const handleCreateStyleWithWardrobe = (styleItem) => {
     setDiscoverRoute({
@@ -1662,16 +1673,47 @@ export default function MainTabShell({
 
   const renderActiveScreen = () => {
     switch (activeTab) {
-      case 'wardrobe':
+      case 'wardrobe': {
+        const isWardrobeRecolorOpen =
+          wardrobeRoute.screen === 'tryDifferentColors' &&
+          Boolean(wardrobeRoute.item);
         return (
-          <MyWardrobeScreen
-            wardrobeItems={wardrobeItems}
-            onCreateWardrobeItem={handleCreateWardrobeItem}
-            onUpdateWardrobeItem={handleUpdateWardrobeItem}
-            onDeleteWardrobeItem={handleDeleteWardrobeItem}
-            onToggleWardrobeFavorite={handleToggleWardrobeFavorite}
-          />
+          <View style={styles.content}>
+            <View
+              style={
+                isWardrobeRecolorOpen
+                  ? { display: 'none' }
+                  : styles.content
+              }
+            >
+              <MyWardrobeScreen
+                wardrobeItems={wardrobeItems}
+                onCreateWardrobeItem={handleCreateWardrobeItem}
+                onUpdateWardrobeItem={handleUpdateWardrobeItem}
+                onDeleteWardrobeItem={handleDeleteWardrobeItem}
+                onToggleWardrobeFavorite={handleToggleWardrobeFavorite}
+                isRecolorOpen={isWardrobeRecolorOpen}
+                onTryDifferentColors={(item) => {
+                  if (item) {
+                    setWardrobeRoute({ screen: 'tryDifferentColors', item });
+                  }
+                }}
+              />
+            </View>
+            {isWardrobeRecolorOpen ? (
+              <TryDifferentColorsScreen
+                initialWardrobeItem={wardrobeRoute.item}
+                backLabel="Wardrobe"
+                onBack={() => setWardrobeRoute({ screen: 'home' })}
+                savedExperiments={savedRecolorExperiments}
+                wardrobeItems={wardrobeItems}
+                onSaveExperiment={handleSaveRecolorExperiment}
+                onDeleteExperiment={handleDeleteRecolorExperiment}
+              />
+            ) : null}
+          </View>
         );
+      }
       case 'studio':
         return (
           <OutfitStudioScreen

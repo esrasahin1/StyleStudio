@@ -704,7 +704,8 @@ test('5d. planSafeExperimentDeletion and planUnsavedRecolorSessionCleanup protec
     [],
     []
   );
-  assert.deepEqual(unsavedProtectedByWardrobe.urisToDelete, []);
+  assert.deepEqual(unsavedProtectedByWardrobe.urisToDelete, [workJpg]);
+  assert.ok(!unsavedProtectedByWardrobe.urisToDelete.includes(origHeic));
   assert.ok(unsavedProtectedByWardrobe.preservedReasons.includes('wardrobe_source_protected'));
 });
 
@@ -1054,4 +1055,187 @@ test('6f. handleDeleteSaved awaits onDeleteExperiment, reports error on failure 
   const unmounted = await simulateDelete({ ok: true, unmountDuringDelete: true });
   assert.equal(unmounted.statusMessage, '');
   assert.equal(unmounted.errorMessage, '');
+});
+
+// ---------------------------------------------------------------------------
+// 7. My Wardrobe -> Try Different Colors Integration
+// ---------------------------------------------------------------------------
+
+test('7a. prepareWardrobeGarmentRef preserves original wardrobe URI, persists separate working JPEG with unique session ID, and cleans temp cache', async () => {
+  const tempCache1 = 'file:///Library/Caches/ImageManipulator/wardrobe-work-tmp-1.jpg';
+  const tempCache2 = 'file:///Library/Caches/ImageManipulator/wardrobe-work-tmp-2.jpg';
+  const cleaned = [];
+  let seq = 0;
+
+  const wardrobeItem = {
+    id: 'w-recolor-1',
+    assetId: 'wardrobe-asset-1',
+    imageUri: DOC_WARDROBE_1,
+    thumbnailUri: DOC_THUMB_1,
+    width: 1152,
+    height: 1536,
+  };
+
+  const run1 = await inputService.prepareWardrobeGarmentRef(wardrobeItem, {
+    generateAssetId: () => `wardrobe-work-session-${++seq}`,
+    preprocessGarmentImage: async (opts) => {
+      assert.equal(opts.uri, DOC_WARDROBE_1);
+      return { workingUri: tempCache1, width: 1152, height: 1536 };
+    },
+    cleanupTempFiles: (uris) => {
+      cleaned.push(...uris);
+      return uris.length;
+    },
+  });
+
+  const run2 = await inputService.prepareWardrobeGarmentRef(wardrobeItem, {
+    generateAssetId: () => `wardrobe-work-session-${++seq}`,
+    preprocessGarmentImage: async () => ({
+      workingUri: tempCache2,
+      width: 1152,
+      height: 1536,
+    }),
+    cleanupTempFiles: (uris) => {
+      cleaned.push(...uris);
+      return uris.length;
+    },
+  });
+
+  assert.equal(run1.status, 'ok');
+  assert.equal(run1.asset.originalUri, DOC_WARDROBE_1);
+  assert.equal(
+    run1.asset.workingUri,
+    'file:///documents/stylestudio/media/working/wardrobe-work-session-1-working.jpg'
+  );
+  assert.notEqual(run1.asset.workingUri, run1.asset.originalUri);
+  assert.equal(mediaStore.isPersistentDocumentUri(run1.asset.workingUri), true);
+  assert.equal(run1.asset.source, 'wardrobe');
+  assert.equal(run1.asset.wardrobeItemId, 'w-recolor-1');
+
+  // Repeated sessions produce distinct working URIs (no collision)
+  assert.equal(run2.status, 'ok');
+  assert.notEqual(run2.asset.workingUri, run1.asset.workingUri);
+
+  // Temp cache files cleaned; original wardrobe image never touched
+  assert.deepEqual(cleaned, [tempCache1, tempCache2]);
+  assert.ok(!cleaned.includes(DOC_WARDROBE_1));
+  assert.ok(!cleaned.includes(DOC_THUMB_1));
+});
+
+test('7b. prepareWardrobeGarmentRef rolls back only created working files on failure, cleans temp cache, and never deletes source wardrobe image', async () => {
+  const tempCache = 'file:///Library/Caches/ImageManipulator/wardrobe-work-fail.jpg';
+  const badWorkingUri = 'file:///Library/Caches/stylestudio/non-persistent-work.jpg';
+
+  // Case 1: preprocess throws
+  const cleaned1 = [];
+  const fail1 = await inputService.prepareWardrobeGarmentRef(
+    { id: 'w-fail-1', imageUri: DOC_WARDROBE_1, width: 1000, height: 1400 },
+    {
+      preprocessGarmentImage: async () => {
+        throw new Error('Missing file on disk');
+      },
+      cleanupTempFiles: (uris) => {
+        cleaned1.push(...uris);
+        return uris.length;
+      },
+    }
+  );
+  assert.equal(fail1.status, 'error');
+  assert.equal(fail1.asset, null);
+  assert.deepEqual(cleaned1, []);
+  assert.ok(!cleaned1.includes(DOC_WARDROBE_1));
+
+  // Case 2: persistRecolorWorkingImage returns a non-persistent cache URI
+  const cleaned2 = [];
+  const fail2 = await inputService.prepareWardrobeGarmentRef(
+    { id: 'w-fail-2', imageUri: DOC_WARDROBE_1, width: 1000, height: 1400 },
+    {
+      preprocessGarmentImage: async () => ({
+        workingUri: tempCache,
+        width: 1000,
+        height: 1400,
+      }),
+      persistRecolorWorkingImage: async () => badWorkingUri,
+      cleanupTempFiles: (uris) => {
+        cleaned2.push(...uris);
+        return uris.length;
+      },
+    }
+  );
+  assert.equal(fail2.status, 'error');
+  assert.equal(fail2.asset, null);
+  assert.ok(cleaned2.includes(badWorkingUri));
+  assert.ok(cleaned2.includes(tempCache));
+  assert.ok(!cleaned2.includes(DOC_WARDROBE_1));
+});
+
+test('7c. Unsaved wardrobe recolor cleanup protects originalUri and saved/wardrobe references, reclaims separate unreferenced workingUri, and handles gallery replacement safely', () => {
+  const workUri = 'file:///documents/stylestudio/media/working/wardrobe-work-99-working.jpg';
+  const wardrobeSession = {
+    id: 'wardrobe-asset-1',
+    source: 'wardrobe',
+    wardrobeItemId: 'w-1',
+    originalUri: DOC_WARDROBE_1,
+    workingUri: workUri,
+  };
+
+  // Unreferenced workingUri reclaimed; originalUri unconditionally protected
+  const cancelPlan = mediaStore.planUnsavedRecolorSessionCleanup(
+    wardrobeSession,
+    [],
+    [{ id: 'w-1', imageUri: DOC_WARDROBE_1, thumbnailUri: DOC_THUMB_1 }]
+  );
+  assert.deepEqual(cancelPlan.urisToDelete, [workUri]);
+  assert.ok(!cancelPlan.urisToDelete.includes(DOC_WARDROBE_1));
+  assert.ok(cancelPlan.preservedReasons.includes('wardrobe_source_protected'));
+
+  // Never deletes when workingUri === originalUri
+  const sharedUriPlan = mediaStore.planUnsavedRecolorSessionCleanup(
+    { ...wardrobeSession, workingUri: DOC_WARDROBE_1 },
+    [],
+    []
+  );
+  assert.deepEqual(sharedUriPlan.urisToDelete, []);
+
+  // Protects workingUri if referenced by a saved experiment
+  const savedExpPlan = mediaStore.planUnsavedRecolorSessionCleanup(
+    wardrobeSession,
+    [
+      {
+        id: 'exp-1',
+        originalUri: DOC_WARDROBE_1,
+        workingUri: workUri,
+        resultUri: 'file:///documents/stylestudio/media/experiments/exp-w-1.jpg',
+      },
+    ],
+    []
+  );
+  assert.deepEqual(savedExpPlan.urisToDelete, []);
+  assert.ok(savedExpPlan.preservedReasons.includes('referenced_by_saved_experiment'));
+
+  // Protects workingUri if referenced by an active wardrobe item
+  const activeWardrobePlan = mediaStore.planUnsavedRecolorSessionCleanup(
+    wardrobeSession,
+    [],
+    [{ id: 'w-2', imageUri: workUri }]
+  );
+  assert.deepEqual(activeWardrobePlan.urisToDelete, []);
+  assert.ok(activeWardrobePlan.preservedReasons.includes('referenced_by_wardrobe_item'));
+
+  // Replacing a wardrobe session with a Gallery photo cleans only the unused wardrobe workingUri
+  const galleryReplacement = {
+    id: 'garment-gal-1',
+    source: 'gallery',
+    originalUri: 'file:///documents/stylestudio/media/originals/garment-gal-1.jpg',
+    workingUri: 'file:///documents/stylestudio/media/working/garment-gal-1-working.jpg',
+  };
+  const replacePlan = mediaStore.planUnsavedRecolorSessionCleanup(
+    wardrobeSession,
+    [],
+    [{ id: 'w-1', imageUri: DOC_WARDROBE_1 }]
+  );
+  assert.deepEqual(replacePlan.urisToDelete, [workUri]);
+  assert.ok(!replacePlan.urisToDelete.includes(DOC_WARDROBE_1));
+  assert.ok(!replacePlan.urisToDelete.includes(galleryReplacement.originalUri));
+  assert.ok(!replacePlan.urisToDelete.includes(galleryReplacement.workingUri));
 });

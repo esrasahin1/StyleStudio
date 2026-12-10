@@ -45,6 +45,7 @@ export default function WardrobeDetailModal({
   onEdit,
   onDelete,
   onToggleFavorite,
+  onTryDifferentColors,
 }) {
   const viewModel = formatWardrobeDetailViewModel(item);
   const [imageFailed, setImageFailed] = useState(false);
@@ -66,6 +67,12 @@ export default function WardrobeDetailModal({
   const handleEditPress = () => {
     if (onEdit && item) {
       onEdit(item);
+    }
+  };
+
+  const handleTryDifferentColorsPress = () => {
+    if (onTryDifferentColors && item) {
+      onTryDifferentColors(item);
     }
   };
 
@@ -319,6 +326,20 @@ export default function WardrobeDetailModal({
 
         {/* Bottom Action Footer */}
         <View style={[styles.footerBar, { paddingBottom: bottomPad }]}>
+          {onTryDifferentColors && viewModel.fullImageUri && !imageFailed ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Try different colors on ${viewModel.displayTitle}`}
+              onPress={handleTryDifferentColorsPress}
+              style={({ pressed }) => [
+                styles.recolorButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.recolorButtonText}>Try Different Colors</Text>
+            </Pressable>
+          ) : null}
+
           <View style={styles.footerInner}>
             <Pressable
               accessibilityRole="button"
@@ -594,6 +615,25 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.ivory,
     paddingHorizontal: 20,
     paddingTop: 12,
+    gap: 10,
+  },
+  recolorButton: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
+    height: 44,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: COLORS.burgundy,
+    backgroundColor: COLORS.burgundyTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recolorButtonText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+    color: COLORS.burgundy,
   },
   footerInner: {
     width: '100%',

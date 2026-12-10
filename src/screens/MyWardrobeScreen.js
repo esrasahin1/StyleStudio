@@ -54,6 +54,8 @@ export default function MyWardrobeScreen({
   onUpdateWardrobeItem,
   onDeleteWardrobeItem,
   onToggleWardrobeFavorite,
+  onTryDifferentColors,
+  isRecolorOpen = false,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -445,12 +447,13 @@ export default function MyWardrobeScreen({
       />
 
       <WardrobeDetailModal
-        visible={Boolean(selectedItem) && !formVisible}
+        visible={Boolean(selectedItem) && !formVisible && !isRecolorOpen}
         item={selectedItem}
         onClose={handleCloseDetail}
         onEdit={handleEditFromDetail}
         onDelete={handleDeleteFromDetail}
         onToggleFavorite={onToggleWardrobeFavorite}
+        onTryDifferentColors={onTryDifferentColors}
       />
 
       <WardrobeItemFormModal
