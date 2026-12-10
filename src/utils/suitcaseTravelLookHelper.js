@@ -157,8 +157,8 @@ export function generateDestinationTravelLookSuggestions({
     userStyleProfile,
     personalColorProfile,
     requestedStyle,
-    requestedOccasion: effectiveOccasion,
-    requestedSeason: climateProfile.season,
+    occasion: effectiveOccasion,
+    season: climateProfile.season,
     maxRecommendations: Math.min(10, safeLimit + existingSignatures.size),
   });
 
@@ -223,7 +223,12 @@ export function generateDestinationTravelLookSuggestions({
       note: primaryNote,
       source: 'rule_based',
       signature,
-      score: typeof rec.score === 'number' ? rec.score : 0,
+      score:
+        typeof rec.overallScore === 'number'
+          ? rec.overallScore
+          : typeof rec.score === 'number'
+            ? rec.score
+            : 0,
       explanations: Array.isArray(rec.explanations) ? rec.explanations : [],
     });
   }

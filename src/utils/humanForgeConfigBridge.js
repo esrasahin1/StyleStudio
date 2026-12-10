@@ -27,11 +27,14 @@ const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 const SAFE_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
 const NUMERIC_CONFIG_KEYS = [
+  'gender',
   'age',
   'muscle',
   'weight',
   'height',
   'proportions',
+  'cupSize',
+  'firmness',
   'breast',
   'breastFirmness',
   'african',
@@ -40,8 +43,8 @@ const NUMERIC_CONFIG_KEYS = [
 ];
 
 const STRING_ID_CONFIG_KEYS = [
-  'gender',
   'skin',
+  'eyes',
   'hair',
   'eyebrows',
   'eyelashes',
@@ -51,7 +54,14 @@ const STRING_ID_CONFIG_KEYS = [
   'hat',
 ];
 
-const COLOR_CONFIG_KEYS = ['hairColor', 'eyeColor', 'skinColor', 'eyebrowColor', 'lipColor'];
+const COLOR_CONFIG_KEYS = [
+  'hairColor',
+  'skinTint',
+  'eyeColor',
+  'skinColor',
+  'eyebrowColor',
+  'lipColor',
+];
 
 const MAX_DETAIL_KEYS = 120;
 const MAX_CLOTHES_ITEMS = 8;
@@ -95,6 +105,16 @@ export function sanitizeHumanForgeConfig(raw) {
     } else if (typeof v === 'string' && !isUnsafeString(v) && SAFE_ID_RE.test(v.trim())) {
       out[key] = v.trim();
     }
+  }
+
+  // Backward compatibility: preserve legacy string gender ('female'/'male') if numeric gender was not provided
+  if (
+    out.gender === undefined &&
+    typeof raw.gender === 'string' &&
+    !isUnsafeString(raw.gender) &&
+    SAFE_ID_RE.test(raw.gender.trim())
+  ) {
+    out.gender = raw.gender.trim();
   }
 
   for (const key of COLOR_CONFIG_KEYS) {

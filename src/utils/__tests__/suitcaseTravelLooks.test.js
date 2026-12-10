@@ -741,3 +741,170 @@ test('13. getTravelLookReplacementCandidates sorts canonical subcategory, garmen
     ['g-sparse', 'g-sub-a', 'g-type-b', 'g-legacy-m', 'g-sub-z']
   );
 });
+
+test('14. generateDestinationTravelLookSuggestions applies destination season and trip occasion and propagates non-zero overallScore', () => {
+  const seasonalWardrobe = [
+    {
+      id: 'w-winter-sweater',
+      title: 'Camel Knit Sweater',
+      garmentType: 'Knit Sweater',
+      category: 'tops',
+      mainColor: { hex: '#C8A986', name: 'Camel' },
+      seasons: ['winter'],
+      sleeveLength: 'long',
+      styleTags: ['classic'],
+    },
+    {
+      id: 'w-summer-tank',
+      title: 'Ivory Linen Tank Top',
+      garmentType: 'Tank Top',
+      category: 'tops',
+      mainColor: { hex: '#F5F0E8', name: 'Ivory' },
+      seasons: ['summer'],
+      sleeveLength: 'sleeveless',
+      styleTags: ['casual'],
+    },
+    {
+      id: 'w-business-shirt',
+      title: 'Tailored Silk Blouse',
+      garmentType: 'Blouse',
+      category: 'tops',
+      mainColor: { hex: '#F5F0E8', name: 'Ivory' },
+      seasons: ['spring', 'autumn'],
+      sleeveLength: 'long',
+      styleTags: ['classic', 'elegant'],
+    },
+    {
+      id: 'w-tailored-trousers',
+      title: 'Espresso Tailored Trousers',
+      garmentType: 'Tailored Pants',
+      category: 'bottoms',
+      mainColor: { hex: '#604638', name: 'Espresso' },
+      seasons: ['spring', 'autumn', 'winter'],
+      styleTags: ['classic'],
+    },
+    {
+      id: 'w-linen-shorts',
+      title: 'Sand Linen Shorts',
+      garmentType: 'Shorts',
+      category: 'bottoms',
+      mainColor: { hex: '#D5C5B2', name: 'Sand' },
+      seasons: ['summer'],
+      styleTags: ['casual'],
+    },
+    {
+      id: 'w-unpacked-dress',
+      title: 'Unpacked Evening Dress',
+      garmentType: 'Evening Dress',
+      category: 'dresses',
+      mainColor: { hex: '#252525', name: 'Charcoal' },
+      seasons: ['winter', 'summer'],
+    },
+  ];
+
+  const packedItems = seasonalWardrobe
+    .filter((g) => g.id !== 'w-unpacked-dress')
+    .map((g, idx) => ({
+      entryId: `p-${idx + 1}`,
+      source: 'wardrobe',
+      garmentId: g.id,
+      category: g.category,
+      isPacked: false,
+    }));
+
+  const multiSeasonTrip = {
+    id: 'trip-season-occasion',
+    tripType: 'business',
+    destinations: [
+      {
+        destinationId: 'd-zurich',
+        destinationName: 'Zurich, Switzerland',
+        arrivalDate: '2026-01-10',
+        departureDate: '2026-01-13',
+        weatherSnapshot: {
+          status: 'forecast',
+          tempMinC: -1,
+          tempMaxC: 4,
+          precipitationProbMax: 20,
+          isRainLikely: false,
+          climateBand: 'freezing',
+        },
+      },
+      {
+        destinationId: 'd-rome',
+        destinationName: 'Rome, Italy',
+        arrivalDate: '2026-07-10',
+        departureDate: '2026-07-13',
+        weatherSnapshot: {
+          status: 'forecast',
+          tempMinC: 23,
+          tempMaxC: 33,
+          precipitationProbMax: 5,
+          isRainLikely: false,
+          climateBand: 'hot',
+        },
+      },
+    ],
+    items: packedItems,
+    travelLooks: [],
+  };
+
+  // Winter destination ranks winter sweater + trousers #1 with positive overallScore
+  const winterRes = lookHelper.generateDestinationTravelLookSuggestions({
+    trip: multiSeasonTrip,
+    destinationId: 'd-zurich',
+    wardrobeItems: seasonalWardrobe,
+    maxSuggestions: 3,
+  });
+  assert.equal(winterRes.status, 'ok');
+  assert.ok(winterRes.suggestions.length >= 1);
+  assert.ok(winterRes.suggestions[0].score > 0);
+  assert.equal(winterRes.suggestions[0].occasion, 'work_office');
+  assert.ok(winterRes.suggestions[0].garmentIds.includes('w-winter-sweater'));
+  assert.ok(winterRes.suggestions[0].garmentIds.includes('w-tailored-trousers'));
+  assert.equal(
+    winterRes.suggestions.some((s) => s.garmentIds.includes('w-unpacked-dress')),
+    false
+  );
+
+  // Summer destination (weekend trip) ranks summer tank + shorts #1 with positive overallScore
+  const weekendSummerTrip = { ...multiSeasonTrip, tripType: 'weekend' };
+  const summerRes = lookHelper.generateDestinationTravelLookSuggestions({
+    trip: weekendSummerTrip,
+    destinationId: 'd-rome',
+    wardrobeItems: seasonalWardrobe,
+    maxSuggestions: 3,
+  });
+  assert.equal(summerRes.status, 'ok');
+  assert.ok(summerRes.suggestions.length >= 1);
+  assert.ok(summerRes.suggestions[0].score > 0);
+  assert.equal(summerRes.suggestions[0].occasion, 'weekend_brunch');
+  assert.ok(summerRes.suggestions[0].garmentIds.includes('w-summer-tank'));
+  assert.ok(summerRes.suggestions[0].garmentIds.includes('w-linen-shorts'));
+
+  // Duplicate prevention still skips already-saved combinations
+  const withSaved = {
+    ...multiSeasonTrip,
+    travelLooks: [
+      {
+        lookId: 'saved-1',
+        destinationId: 'd-zurich',
+        name: 'Zurich Look 1',
+        garmentIds: winterRes.suggestions[0].garmentIds,
+      },
+    ],
+  };
+  const nextWinterRes = lookHelper.generateDestinationTravelLookSuggestions({
+    trip: withSaved,
+    destinationId: 'd-zurich',
+    wardrobeItems: seasonalWardrobe,
+    maxSuggestions: 2,
+  });
+  if (nextWinterRes.status === 'ok') {
+    assert.ok(
+      nextWinterRes.suggestions.every(
+        (s) => s.signature !== winterRes.suggestions[0].signature
+      )
+    );
+  }
+});

@@ -152,3 +152,69 @@ test('5. Undo and Reset history handle discrete edits, slider drags, and no-op d
   const afterUndoReset = applyUndoTransition(afterReset.state);
   assert.equal(afterUndoReset.state.config.hairColor, '#1f1b1a');
 });
+
+test('6. sanitizeHumanForgeConfig preserves real HumanForge v0.9.0 fields (gender 0/1, cupSize, firmness, eyes, skinTint), rejects invalid values, and survives save/reload round-trip', () => {
+  const femaleCfg = sanitizeHumanForgeConfig({
+    gender: 0,
+    cupSize: 0.62,
+    firmness: 0.45,
+    eyes: 'green',
+    skin: 'young_caucasian_female',
+    skinTint: '#D8B49A',
+    hairColor: '#3E2B23',
+  });
+  assert.equal(femaleCfg.gender, 0);
+  assert.equal(femaleCfg.cupSize, 0.62);
+  assert.equal(femaleCfg.firmness, 0.45);
+  assert.equal(femaleCfg.eyes, 'green');
+  assert.equal(femaleCfg.skin, 'young_caucasian_female');
+  assert.equal(femaleCfg.skinTint, '#d8b49a');
+
+  const maleCfg = sanitizeHumanForgeConfig({ gender: 1, cupSize: 0.2, firmness: 0.5 });
+  assert.equal(maleCfg.gender, 1);
+
+  // Invalid numeric, unsafe string, and invalid HEX values are dropped
+  const withInvalids = sanitizeHumanForgeConfig({
+    gender: Number.NaN,
+    cupSize: Number.POSITIVE_INFINITY,
+    firmness: '0.5',
+    eyes: 'https://evil.example/eye.png',
+    skinTint: 'not-a-hex',
+    hairColor: '#123',
+    height: 0.55,
+  });
+  assert.equal('gender' in withInvalids, false);
+  assert.equal('cupSize' in withInvalids, false);
+  assert.equal('firmness' in withInvalids, false);
+  assert.equal('eyes' in withInvalids, false);
+  assert.equal('skinTint' in withInvalids, false);
+  assert.equal('hairColor' in withInvalids, false);
+  assert.equal(withInvalids.height, 0.55);
+
+  // Legacy fields remain backward-compatible
+  const legacyCfg = sanitizeHumanForgeConfig({
+    gender: 'female',
+    breast: 0.5,
+    breastFirmness: 0.4,
+    skinColor: '#E5C6AE',
+    eyeColor: '#4A5D4E',
+  });
+  assert.equal(legacyCfg.gender, 'female');
+  assert.equal(legacyCfg.breast, 0.5);
+  assert.equal(legacyCfg.breastFirmness, 0.4);
+  assert.equal(legacyCfg.skinColor, '#e5c6ae');
+  assert.equal(legacyCfg.eyeColor, '#4a5d4e');
+
+  // Full save -> JSON serialize -> reload -> revalidate round-trip
+  const initial = createAvatarProfile({ skinTone: 'warm_beige' });
+  const draft = createInitialAvatarDraft(initial);
+  const saved = buildAvatarProfileToSave(draft, initial, femaleCfg);
+  const persistedRoundTrip = JSON.parse(JSON.stringify(saved));
+  const reloaded = validateAndNormalizeAvatarProfile(persistedRoundTrip);
+  assert.equal(reloaded.valid, true);
+  assert.equal(reloaded.profile.humanForgeConfig.gender, 0);
+  assert.equal(reloaded.profile.humanForgeConfig.cupSize, 0.62);
+  assert.equal(reloaded.profile.humanForgeConfig.firmness, 0.45);
+  assert.equal(reloaded.profile.humanForgeConfig.eyes, 'green');
+  assert.equal(reloaded.profile.humanForgeConfig.skinTint, '#d8b49a');
+});
