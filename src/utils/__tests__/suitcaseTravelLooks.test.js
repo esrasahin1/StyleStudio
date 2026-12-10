@@ -697,3 +697,47 @@ test('12. buildReplacedTravelLookGarmentIds respects the 12-garment maximum', ()
   assert.equal(replaced.garmentIds[0], 'g-13');
   assert.equal(replaced.garmentIds[11], 'g-12');
 });
+
+test('13. getTravelLookReplacementCandidates sorts canonical subcategory, garmentType-only, legacy subCategory, and sparse records deterministically', () => {
+  const garments = [
+    { id: 'g-target', title: 'Base Top', garmentType: 'Shirt', category: 'tops' },
+    { id: 'g-sub-z', title: '', garmentType: '', subcategory: 'Zebra Knit', category: 'tops' },
+    { id: 'g-sub-a', title: '', garmentType: '', subcategory: 'Alpaca Knit', category: 'tops' },
+    { id: 'g-type-b', title: '', garmentType: 'Blouse', subcategory: null, category: 'tops' },
+    { id: 'g-legacy-m', subCategory: 'Merino Crew', category: 'tops' },
+    { id: 'g-sparse', category: 'tops' },
+  ];
+
+  const trip = {
+    id: 'trip-sort-check',
+    destinations: [
+      { destinationId: 'd1', destinationName: 'Rome', arrivalDate: '2026-06-15', departureDate: '2026-06-18' },
+    ],
+    items: garments.map((g, idx) => ({
+      entryId: `p-${idx}`,
+      source: 'wardrobe',
+      garmentId: g.id,
+      category: 'tops',
+      isPacked: false,
+    })),
+  };
+
+  const look = {
+    lookId: 'look-sort',
+    destinationId: 'd1',
+    name: 'Sort Check',
+    garmentIds: ['g-target'],
+  };
+
+  const result = lookHelper.getTravelLookReplacementCandidates({
+    look,
+    targetGarmentId: 'g-target',
+    trip,
+    wardrobeItems: garments,
+  });
+
+  assert.deepEqual(
+    result.sameCategoryCandidates.map((g) => g.id),
+    ['g-sparse', 'g-sub-a', 'g-type-b', 'g-legacy-m', 'g-sub-z']
+  );
+});

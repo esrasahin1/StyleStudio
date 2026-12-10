@@ -257,6 +257,7 @@ function getGarmentSortLabel(garment) {
     garment?.title ||
       garment?.name ||
       garment?.garmentType ||
+      garment?.subcategory ||
       garment?.subCategory ||
       ''
   )

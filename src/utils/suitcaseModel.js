@@ -1933,6 +1933,22 @@ export function mergeSuggestedPackingItems(
 // Resolution & Progress Helpers (Deleted-Wardrobe-Item Resilient)
 // ---------------------------------------------------------------------------
 
+function resolveGarmentDisplayName(found) {
+  const candidates = [
+    found?.title,
+    found?.name,
+    found?.garmentType,
+    found?.subcategory,
+    found?.subCategory,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return 'Wardrobe Item';
+}
+
 export function resolveTripPackingItems(trip, wardrobeItems = []) {
   const items = Array.isArray(trip?.items) ? trip.items : [];
   const wardrobeById = new Map();
@@ -1960,7 +1976,7 @@ export function resolveTripPackingItems(trip, wardrobeItems = []) {
       wardrobeItem: found,
       isMissingWardrobeItem: !found,
       displayName: found
-        ? found.name || found.subCategory || 'Wardrobe Item'
+        ? resolveGarmentDisplayName(found)
         : 'Unavailable Wardrobe Item',
     };
   });
@@ -2292,7 +2308,7 @@ export function resolveTravelLookGarments(
         garmentId,
         status: TRAVEL_LOOK_GARMENT_STATUSES.IN_SUITCASE,
         wardrobeItem: found,
-        displayName: found.title || found.name || found.garmentType || found.subCategory || 'Wardrobe Item',
+        displayName: resolveGarmentDisplayName(found),
       };
     }
 
@@ -2301,7 +2317,7 @@ export function resolveTravelLookGarments(
       garmentId,
       status: TRAVEL_LOOK_GARMENT_STATUSES.NOT_IN_SUITCASE,
       wardrobeItem: found,
-      displayName: found.title || found.name || found.garmentType || found.subCategory || 'Wardrobe Item',
+      displayName: resolveGarmentDisplayName(found),
     };
   });
 

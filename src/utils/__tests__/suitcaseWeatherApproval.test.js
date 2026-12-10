@@ -201,3 +201,69 @@ test('7. detectMaterialWeatherChanges strictly never mutates inputs', () => {
   assert.deepEqual(tripItems, itemsSnap);
   assert.deepEqual(SAMPLE_WARDROBE, wardrobeSnap);
 });
+
+test('8. Canonical wardrobeModel fields (title, garmentType, subcategory, garmentLength, seasons) drive rain, cold, and heat recommendations across multiple destinations', () => {
+  const canonicalWardrobe = [
+    // Title-only + garmentType (no name, no subCategory)
+    { id: 'c-cardigan', title: 'Beige Cotton Cardigan', garmentType: 'Cardigan', subcategory: null, category: 'outerwear', seasons: ['spring', 'autumn'] },
+    { id: 'c-trench', title: 'Waterproof Trench Coat', garmentType: 'Trench Coat', subcategory: null, category: 'outerwear', seasons: ['spring', 'autumn'] },
+    // GarmentType-only (empty title, no name, no seasons)
+    { id: 'c-boots', title: '', garmentType: 'Ankle Boots', subcategory: null, category: 'shoes', seasons: [] },
+    { id: 'c-sandals', title: '', garmentType: 'Sandals', subcategory: null, category: 'shoes', seasons: [] },
+    // Subcategory-only keyword match
+    { id: 'c-thermal-top', title: 'Base Layer', garmentType: 'Shirt', subcategory: 'Thermal Cashmere', category: 'tops', sleeveLength: 'long', garmentLength: 'regular', seasons: [] },
+    // Heat-ready canonical garment
+    { id: 'c-linen-tank', title: 'Ivory Linen Top', garmentType: 'Tank Top', subcategory: null, category: 'tops', sleeveLength: 'sleeveless', garmentLength: 'cropped', seasons: ['summer'] },
+    // Legacy record with missing optional metadata
+    { id: 'c-legacy-sparse', category: 'tops' },
+  ];
+
+  // Rain: prefers Waterproof Trench over Cotton Cardigan
+  const rainPick = approval.recommendWardrobeItemForWeather(
+    approval.WEATHER_TRIGGER_TYPES.RAIN,
+    canonicalWardrobe,
+    []
+  );
+  assert.equal(rainPick.recommendedGarmentId, 'c-trench');
+  assert.equal(rainPick.recommendedGarmentName, 'Waterproof Trench Coat');
+
+  // Rain with outerwear already packed: prefers garmentType-only Ankle Boots over Sandals even with empty seasons
+  const rainShoesPick = approval.recommendWardrobeItemForWeather(
+    approval.WEATHER_TRIGGER_TYPES.RAIN,
+    canonicalWardrobe,
+    [
+      { source: 'wardrobe', garmentId: 'c-trench' },
+      { source: 'wardrobe', garmentId: 'c-cardigan' },
+    ]
+  );
+  assert.equal(rainShoesPick.recommendedGarmentId, 'c-boots');
+  assert.equal(rainShoesPick.recommendedGarmentName, 'Ankle Boots');
+
+  // Cold with outerwear packed: picks canonical subcategory Thermal Cashmere top over sparse legacy top
+  const coldTopPick = approval.recommendWardrobeItemForWeather(
+    approval.WEATHER_TRIGGER_TYPES.COLD,
+    canonicalWardrobe,
+    [
+      { source: 'wardrobe', garmentId: 'c-trench' },
+      { source: 'wardrobe', garmentId: 'c-cardigan' },
+    ]
+  );
+  assert.equal(coldTopPick.recommendedGarmentId, 'c-thermal-top');
+
+  // Multi-destination contrasting weather changes (rain in London + heat in Rome)
+  const prevDests = [
+    { destinationId: 'd-lon', destinationName: 'London, UK', weatherSnapshot: { status: 'forecast', tempMinC: 12, tempMaxC: 18, precipitationProbMax: 10, isRainLikely: false, climateBand: 'mild' } },
+    { destinationId: 'd-rom', destinationName: 'Rome, Italy', weatherSnapshot: { status: 'forecast', tempMinC: 16, tempMaxC: 22, precipitationProbMax: 10, isRainLikely: false, climateBand: 'mild' } },
+  ];
+  const nextDests = [
+    { destinationId: 'd-lon', destinationName: 'London, UK', weatherSnapshot: { status: 'forecast', tempMinC: 10, tempMaxC: 15, precipitationProbMax: 80, isRainLikely: true, climateBand: 'mild' } },
+    { destinationId: 'd-rom', destinationName: 'Rome, Italy', weatherSnapshot: { status: 'forecast', tempMinC: 22, tempMaxC: 32, precipitationProbMax: 5, isRainLikely: false, climateBand: 'hot' } },
+  ];
+
+  const recs = approval.detectMaterialWeatherChanges(prevDests, nextDests, [], canonicalWardrobe);
+  assert.equal(recs.length, 2);
+  assert.equal(recs[0].destinationId, 'd-lon');
+  assert.equal(recs[0].recommendedGarmentId, 'c-trench');
+  assert.equal(recs[1].destinationId, 'd-rom');
+  assert.equal(recs[1].recommendedGarmentId, 'c-linen-tank');
+});

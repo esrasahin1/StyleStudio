@@ -300,9 +300,14 @@ export function evaluateDestinationWeatherChange(
 
 function getGarmentCorpus(garment) {
   return [
+    garment?.title,
     garment?.name,
+    garment?.garmentType,
+    garment?.subcategory,
     garment?.subCategory,
     garment?.sleeveLength,
+    garment?.garmentLength,
+    garment?.topLength,
     ...(Array.isArray(garment?.tags) ? garment.tags : []),
     ...(Array.isArray(garment?.styleTags) ? garment.styleTags : []),
   ]

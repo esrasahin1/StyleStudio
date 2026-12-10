@@ -593,3 +593,63 @@ test('9. localStorage SUITCASE_TRIPS save/load/sanitize is isolated and preserve
   assert.equal(sanitized.trips[0].items.length, 1);
   assert.deepEqual(sanitized.trips[0].items[0].recommendedForDestinationIds, ['d1']);
 });
+
+test('10. resolveTripPackingItems and resolveTravelLookGarments resolve canonical title, garmentType, subcategory, and legacy fallbacks cleanly', () => {
+  const wardrobe = [
+    { id: 'g-title', title: 'Espresso Wool Coat', garmentType: 'Wool Coat', subcategory: 'Overcoat', category: 'outerwear' },
+    { id: 'g-type', title: '', garmentType: 'Ankle Boots', subcategory: null, category: 'shoes' },
+    { id: 'g-subcat', title: '', garmentType: '', subcategory: 'Cashmere Knit', category: 'tops' },
+    { id: 'g-legacy-name', name: 'Legacy Silk Scarf', subCategory: 'Silk Scarf', category: 'accessories' },
+    { id: 'g-legacy-sub', subCategory: 'Legacy Trench', category: 'outerwear' },
+    { id: 'g-empty', category: 'tops' },
+  ];
+
+  const trip = {
+    id: 'trip-display-names',
+    destinations: [
+      { destinationId: 'd1', destinationName: 'Rome', arrivalDate: '2026-06-10', departureDate: '2026-06-12' },
+    ],
+    items: [
+      { entryId: 'e1', source: 'wardrobe', garmentId: 'g-title', category: 'outerwear', isPacked: false },
+      { entryId: 'e2', source: 'wardrobe', garmentId: 'g-type', category: 'shoes', isPacked: false },
+      { entryId: 'e3', source: 'wardrobe', garmentId: 'g-subcat', category: 'tops', isPacked: false },
+      { entryId: 'e4', source: 'wardrobe', garmentId: 'g-legacy-name', category: 'accessories', isPacked: false },
+      { entryId: 'e5', source: 'wardrobe', garmentId: 'g-legacy-sub', category: 'outerwear', isPacked: false },
+      { entryId: 'e6', source: 'wardrobe', garmentId: 'g-empty', category: 'tops', isPacked: false },
+    ],
+  };
+
+  const resolvedPacking = suitcaseModel.resolveTripPackingItems(trip, wardrobe);
+  assert.deepEqual(
+    resolvedPacking.map((entry) => entry.displayName),
+    [
+      'Espresso Wool Coat',
+      'Ankle Boots',
+      'Cashmere Knit',
+      'Legacy Silk Scarf',
+      'Legacy Trench',
+      'Wardrobe Item',
+    ]
+  );
+
+  // Also verify resolveTravelLookGarments for both in_suitcase and not_in_suitcase items
+  const partialTrip = {
+    ...trip,
+    items: trip.items.slice(0, 3),
+  };
+  const look = {
+    lookId: 'look-1',
+    destinationId: 'd1',
+    garmentIds: ['g-title', 'g-subcat', 'g-legacy-sub', 'g-empty'],
+  };
+  const resolvedLook = suitcaseModel.resolveTravelLookGarments(look, partialTrip, wardrobe);
+  assert.deepEqual(
+    resolvedLook.items.map((item) => ({ status: item.status, displayName: item.displayName })),
+    [
+      { status: 'in_suitcase', displayName: 'Espresso Wool Coat' },
+      { status: 'in_suitcase', displayName: 'Cashmere Knit' },
+      { status: 'not_in_suitcase', displayName: 'Legacy Trench' },
+      { status: 'not_in_suitcase', displayName: 'Wardrobe Item' },
+    ]
+  );
+});

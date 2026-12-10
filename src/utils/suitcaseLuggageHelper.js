@@ -29,7 +29,13 @@ const HEAVY_OUTERWEAR_KEYWORDS = [
 const BULKY_SHOE_KEYWORDS = ['boots', 'ankle boots', 'knee-high boots'];
 
 function getGarmentCorpus(garment) {
-  return [garment?.name, garment?.subCategory]
+  return [
+    garment?.title,
+    garment?.name,
+    garment?.garmentType,
+    garment?.subcategory,
+    garment?.subCategory,
+  ]
     .filter((v) => typeof v === 'string' && v.trim().length > 0)
     .join(' ')
     .toLowerCase();

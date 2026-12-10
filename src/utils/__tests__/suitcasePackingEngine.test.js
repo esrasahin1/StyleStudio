@@ -788,3 +788,127 @@ test('14. Rainy destination prioritizes rain outerwear and boots over non-rain a
   assert.ok(ids.includes('shoe-boots'));
   assert.equal(ids.includes('shoe-flats'), false);
 });
+
+test('15. Canonical wardrobeModel fields (garmentLength, subcategory, title, garmentType) and legacy missing-metadata records score accurately across contrasting destinations', () => {
+  const hotProfile = {
+    destinationId: 'd-hot',
+    shortName: 'Rome',
+    climateBand: 'hot',
+    season: 'summer',
+    isRainLikely: false,
+    hasCoolEvenings: false,
+  };
+  const coldRainyProfile = {
+    destinationId: 'd-cold-rain',
+    shortName: 'Zurich',
+    climateBand: 'freezing',
+    season: 'winter',
+    isRainLikely: true,
+    hasCoolEvenings: true,
+  };
+
+  // Top with canonical garmentLength: 'cropped' vs 'regular' (no topLength, no crop in title)
+  const croppedTop = {
+    id: 'top-cropped',
+    title: 'Ribbed Cotton Top',
+    garmentType: 'Blouse',
+    category: 'tops',
+    subcategory: null,
+    garmentLength: 'cropped',
+    sleeveLength: 'short',
+    seasons: [],
+    tags: [],
+    styleTags: [],
+  };
+  const regularTop = {
+    ...croppedTop,
+    id: 'top-regular',
+    garmentLength: 'regular',
+  };
+  assert.ok(
+    packingEngine.scoreGarmentForDestination(croppedTop, hotProfile, 'leisure') >
+      packingEngine.scoreGarmentForDestination(regularTop, hotProfile, 'leisure')
+  );
+  assert.ok(
+    packingEngine.scoreGarmentForDestination(croppedTop, coldRainyProfile, 'leisure') <
+      packingEngine.scoreGarmentForDestination(regularTop, coldRainyProfile, 'leisure')
+  );
+
+  // Legacy topLength fallback still behaves identically
+  const legacyCroppedTop = {
+    id: 'top-legacy-cropped',
+    name: 'Ribbed Cotton Top',
+    category: 'tops',
+    topLength: 'cropped',
+    sleeveLength: 'short',
+  };
+  assert.equal(
+    packingEngine.scoreGarmentForDestination(legacyCroppedTop, hotProfile, 'leisure'),
+    packingEngine.scoreGarmentForDestination(croppedTop, hotProfile, 'leisure')
+  );
+
+  // Canonical subcategory (no subCategory) and garmentType-only (no title/name)
+  const subcatRainCoat = {
+    id: 'out-subcat',
+    title: 'Everyday Coat',
+    garmentType: 'Jacket',
+    subcategory: 'Waterproof Trench',
+    category: 'outerwear',
+    seasons: [],
+    tags: [],
+  };
+  const plainJacket = {
+    id: 'out-plain',
+    title: 'Everyday Coat',
+    garmentType: 'Jacket',
+    subcategory: null,
+    category: 'outerwear',
+    seasons: [],
+    tags: [],
+  };
+  assert.ok(
+    packingEngine.scoreGarmentForDestination(subcatRainCoat, coldRainyProfile, 'city_break') >
+      packingEngine.scoreGarmentForDestination(plainJacket, coldRainyProfile, 'city_break')
+  );
+
+  // GarmentType-only record + legacy missing-optional record in multi-destination trip
+  const multiWardrobe = [
+    croppedTop,
+    subcatRainCoat,
+    { id: 'shoe-type-only', title: '', garmentType: 'Ankle Boots', category: 'shoes', subcategory: null, seasons: [] },
+    { id: 'shoe-sandals', title: '', garmentType: 'Sandals', category: 'shoes', subcategory: null, seasons: [] },
+    { id: 'bot-legacy-minimal', category: 'bottoms' },
+  ];
+  const trip = {
+    id: 'trip-canonical-multi',
+    tripType: 'city_break',
+    destinations: [
+      {
+        destinationId: 'd-cold-rain',
+        destinationName: 'Zurich, Switzerland',
+        latitude: 47.3769,
+        longitude: 8.5417,
+        arrivalDate: '2026-06-10',
+        departureDate: '2026-06-12',
+        weatherSnapshot: { status: 'forecast', tempMinC: 0, tempMaxC: 4, precipitationProbMax: 80, isRainLikely: true, climateBand: 'freezing' },
+      },
+      {
+        destinationId: 'd-hot',
+        destinationName: 'Rome, Italy',
+        latitude: 41.9028,
+        longitude: 12.4964,
+        arrivalDate: '2026-06-13',
+        departureDate: '2026-06-15',
+        weatherSnapshot: { status: 'forecast', tempMinC: 22, tempMaxC: 31, precipitationProbMax: 5, isRainLikely: false, climateBand: 'hot' },
+      },
+    ],
+    items: [],
+  };
+
+  const res = packingEngine.generateTripPackingSuggestions(trip, multiWardrobe);
+  const pickedIds = res.suggestions.map((s) => s.garmentId);
+  assert.ok(pickedIds.includes('out-subcat'));
+  assert.ok(pickedIds.includes('shoe-type-only'));
+  assert.ok(pickedIds.includes('shoe-sandals'));
+  assert.ok(pickedIds.includes('bot-legacy-minimal'));
+});

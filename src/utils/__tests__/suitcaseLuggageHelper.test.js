@@ -247,3 +247,69 @@ test('6. selectedLuggageSize user override normalizes legacy trips, resets clean
   assert.equal(recAfterReset.effectiveSize, 'cabin');
   assert.equal(recAfterReset.isUserOverride, false);
 });
+
+test('7. Canonical wardrobeModel fields (title, garmentType, subcategory) classify heavy outerwear and bulky footwear accurately', () => {
+  const canonicalWardrobe = [
+    // Heavy outerwear via title (no name, no subCategory)
+    { id: 'cw-coat-title', title: 'Espresso Wool Coat', garmentType: 'Jacket', subcategory: null, category: 'outerwear' },
+    // Heavy outerwear via garmentType only (empty title)
+    { id: 'cw-coat-type', title: '', garmentType: 'Trench Coat', subcategory: null, category: 'outerwear' },
+    // Heavy outerwear via canonical subcategory only
+    { id: 'cw-coat-subcat', title: '', garmentType: 'Jacket', subcategory: 'Puffer', category: 'outerwear' },
+    // Light outerwear (not heavy)
+    { id: 'cw-blazer', title: 'Linen Blazer', garmentType: 'Tailored Blazer', subcategory: null, category: 'outerwear' },
+    // Bulky footwear via garmentType only
+    { id: 'cw-boots', title: '', garmentType: 'Ankle Boots', subcategory: null, category: 'shoes' },
+    // Regular footwear
+    { id: 'cw-sneakers', title: 'White Sneakers', garmentType: 'Sneakers', subcategory: null, category: 'shoes' },
+    // Legacy record with missing optional metadata
+    { id: 'cw-legacy-outer', category: 'outerwear' },
+  ];
+
+  const baseTrip = {
+    id: 'trip-canonical-luggage',
+    destinations: [
+      { destinationId: 'd1', destinationName: 'Milan', arrivalDate: '2026-05-10', departureDate: '2026-05-12' },
+    ],
+  };
+
+  // Heavy outerwear scores 3.0 vs light outerwear 2.2
+  const heavyTitleRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-coat-title']) },
+    canonicalWardrobe
+  );
+  const heavyTypeRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-coat-type']) },
+    canonicalWardrobe
+  );
+  const heavySubcatRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-coat-subcat']) },
+    canonicalWardrobe
+  );
+  const lightRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-blazer']) },
+    canonicalWardrobe
+  );
+  const legacyRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-legacy-outer']) },
+    canonicalWardrobe
+  );
+
+  assert.equal(heavyTitleRes.score, 3);
+  assert.equal(heavyTypeRes.score, 3);
+  assert.equal(heavySubcatRes.score, 3);
+  assert.equal(lightRes.score, 2.2);
+  assert.equal(legacyRes.score, 2.2);
+
+  // Bulky footwear scores 2.5 vs regular sneakers 2.0
+  const bootsRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-boots']) },
+    canonicalWardrobe
+  );
+  const sneakersRes = luggageHelper.calculateLuggageRecommendation(
+    { ...baseTrip, items: makeWardrobeEntries(['cw-sneakers']) },
+    canonicalWardrobe
+  );
+  assert.equal(bootsRes.score, 2.5);
+  assert.equal(sneakersRes.score, 2);
+});
