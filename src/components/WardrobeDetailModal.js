@@ -224,6 +224,52 @@ export default function WardrobeDetailModal({
               </View>
             ) : null}
 
+            {/* Fit & Cut Section (only if present) */}
+            {viewModel.fitLabel ||
+            viewModel.sleeveLengthLabel ||
+            viewModel.garmentLengthLabel ? (
+              <View style={styles.section}>
+                <Text style={styles.sectionLabel}>FIT &amp; CUT</Text>
+                <View style={styles.chipRow}>
+                  {viewModel.fitLabel ? (
+                    <View style={styles.metaChip}>
+                      <Text style={styles.metaChipText}>
+                        {viewModel.fitLabel} Fit
+                      </Text>
+                    </View>
+                  ) : null}
+                  {viewModel.sleeveLengthLabel ? (
+                    <View style={styles.metaChip}>
+                      <Text style={styles.metaChipText}>
+                        {viewModel.sleeveLengthLabel} Sleeve
+                      </Text>
+                    </View>
+                  ) : null}
+                  {viewModel.garmentLengthLabel ? (
+                    <View style={styles.metaChip}>
+                      <Text style={styles.metaChipText}>
+                        {viewModel.garmentLengthLabel} Length
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+
+            {/* Style Vibe Section (only if present) */}
+            {viewModel.styleTagLabels.length > 0 ? (
+              <View style={styles.section}>
+                <Text style={styles.sectionLabel}>STYLE VIBE</Text>
+                <View style={styles.chipRow}>
+                  {viewModel.styleTagLabels.map((label) => (
+                    <View key={label} style={styles.metaChip}>
+                      <Text style={styles.metaChipText}>{label}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
             {/* Seasons Section (only if present) */}
             {viewModel.seasons.length > 0 ? (
               <View style={styles.section}>

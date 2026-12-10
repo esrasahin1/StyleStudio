@@ -21,6 +21,7 @@ import { normalizeOutfitGarmentIds } from '../utils/outfitModel';
 import {
   filterWardrobeItems,
   getGarmentDisplayTitle,
+  getWardrobeImageCandidates,
   sortWardrobeItems,
 } from '../utils/wardrobeModel';
 
@@ -46,12 +47,17 @@ const SERIF_FONT = Platform.select({
 });
 
 function SelectableGarmentTile({ item, selected, onToggle }) {
-  const displayUri = (item && (item.thumbnailUri || item.imageUri)) || null;
-  const [imageFailed, setImageFailed] = useState(false);
+  const imageCandidates = getWardrobeImageCandidates(item, {
+    preferThumbnail: true,
+  });
+  const candidateKey = imageCandidates.join('|');
+  const [candidateIndex, setCandidateIndex] = useState(0);
 
   useEffect(() => {
-    setImageFailed(false);
-  }, [displayUri]);
+    setCandidateIndex(0);
+  }, [candidateKey]);
+
+  const displayUri = imageCandidates[candidateIndex] || null;
 
   const title = getGarmentDisplayTitle(item);
   const categoryLabel = getWardrobeCategoryLabel(item.category);
@@ -80,12 +86,12 @@ function SelectableGarmentTile({ item, selected, onToggle }) {
       ]}
     >
       <View style={styles.imageFrame}>
-        {displayUri && !imageFailed ? (
+        {displayUri ? (
           <Image
             source={{ uri: displayUri }}
             style={styles.tileImage}
             resizeMode="cover"
-            onError={() => setImageFailed(true)}
+            onError={() => setCandidateIndex((idx) => idx + 1)}
             accessibilityLabel={`${title} thumbnail`}
           />
         ) : (

@@ -37,7 +37,10 @@ import {
   planPendingAssetCleanup,
   validateWardrobeFormState,
 } from '../utils/wardrobeFormHelper';
-import { canonicalizeWardrobeHex } from '../utils/wardrobeModel';
+import {
+  canonicalizeWardrobeHex,
+  getWardrobeImageCandidates,
+} from '../utils/wardrobeModel';
 import RectangularColorPicker from './RectangularColorPicker';
 
 const COLORS = {
@@ -148,8 +151,17 @@ export default function WardrobeItemFormModal({
   }, []);
 
   const activeAsset = getActiveFormAsset(formState);
-  const activePreviewUri =
-    (activeAsset && (activeAsset.imageUri || activeAsset.thumbnailUri)) || null;
+  const previewCandidates = getWardrobeImageCandidates(activeAsset, {
+    preferThumbnail: false,
+  });
+  const previewCandidateKey = previewCandidates.join('|');
+  const [previewCandidateIndex, setPreviewCandidateIndex] = useState(0);
+
+  useEffect(() => {
+    setPreviewCandidateIndex(0);
+  }, [previewCandidateKey]);
+
+  const activePreviewUri = previewCandidates[previewCandidateIndex] || null;
 
   const mainColorInfo = useMemo(() => {
     const normalized =
@@ -463,8 +475,22 @@ export default function WardrobeItemFormModal({
                       source={{ uri: activePreviewUri }}
                       style={styles.photoPreview}
                       resizeMode="cover"
+                      onError={() =>
+                        setPreviewCandidateIndex((idx) => idx + 1)
+                      }
                       accessibilityLabel="Selected garment photo preview"
                     />
+                  ) : previewCandidates.length > 0 ? (
+                    <View style={styles.photoEmpty}>
+                      <Text style={styles.photoEmptyEyebrow}>ARCHIVE IMAGE</Text>
+                      <Text style={styles.photoEmptyHeading}>
+                        Photo Unavailable
+                      </Text>
+                      <Text style={styles.photoEmptyBody}>
+                        The saved photo file could not be loaded on this device.
+                        Choose a replacement photo below.
+                      </Text>
+                    </View>
                   ) : (
                     <View style={styles.photoEmpty}>
                       <Text style={styles.photoEmptyEyebrow}>ARCHIVE IMAGE</Text>
@@ -493,7 +519,9 @@ export default function WardrobeItemFormModal({
                     ]}
                   >
                     <Text style={styles.photoBtnPrimaryText}>
-                      {activePreviewUri ? 'Replace from Gallery' : 'Choose from Gallery'}
+                      {previewCandidates.length > 0
+                        ? 'Replace from Gallery'
+                        : 'Choose from Gallery'}
                     </Text>
                   </Pressable>
 

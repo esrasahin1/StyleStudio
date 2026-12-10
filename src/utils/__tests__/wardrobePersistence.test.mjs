@@ -563,3 +563,119 @@ test('11. Optional fit and styleTags normalize safely and stay backward-compatib
   assert.equal(restored[0].fit, 'oversized');
   assert.deepEqual(restored[0].styleTags, ['streetwear', 'sporty', 'casual']);
 });
+
+test('12. searchWardrobeItems matches fit, styleTags, sleeveLength, garmentLength, display phrases, and secondaryColors[].hex', () => {
+  const richTop = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-search-rich',
+      category: 'tops',
+      garmentType: 'Blouse',
+      mainColor: { hex: '#F5F0E8', name: 'Ivory' },
+      secondaryColors: [{ hex: '#792F3D', name: 'Burgundy' }],
+      fit: 'relaxed',
+      styleTags: ['old-money', 'classic'],
+      sleeveLength: 'three_quarter',
+      garmentLength: 'cropped',
+    })
+  );
+  const regularLongTop = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-search-regular-long',
+      category: 'tops',
+      garmentType: 'Shirt',
+      mainColor: { hex: '#D5C5B2', name: 'Sand' },
+      secondaryColors: [],
+      fit: 'regular',
+      sleeveLength: 'long',
+      garmentLength: 'regular',
+    })
+  );
+  const legacyBottom = model.createWardrobeItem(
+    makeValidInput({
+      id: 'w-search-legacy',
+      category: 'bottoms',
+      garmentType: 'Trousers',
+      mainColor: { hex: '#252525', name: 'Charcoal' },
+      secondaryColors: [],
+    })
+  );
+  const items = [richTop, regularLongTop, legacyBottom];
+
+  // Fit (raw + display phrase)
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'relaxed').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'Relaxed Fit').map((i) => i.id),
+    ['w-search-rich']
+  );
+
+  // Style tags: raw ID and human-readable label
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'old-money').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'old money').map((i) => i.id),
+    ['w-search-rich']
+  );
+
+  // Sleeve length: raw ID, taxonomy label, and display phrases
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'three_quarter').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'three-quarter').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'Three-quarter Sleeve').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'Long Sleeve').map((i) => i.id),
+    ['w-search-regular-long']
+  );
+
+  // Garment length: raw ID and display phrases
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'cropped').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'Cropped Length').map((i) => i.id),
+    ['w-search-rich']
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'Regular Length').map((i) => i.id),
+    ['w-search-regular-long']
+  );
+
+  // Items with null metadata must not match suffix words
+  assert.deepEqual(
+    model.searchWardrobeItems([legacyBottom], 'length'),
+    []
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems([legacyBottom], 'sleeve'),
+    []
+  );
+  assert.deepEqual(
+    model.searchWardrobeItems([legacyBottom], 'fit'),
+    []
+  );
+
+  // Secondary color HEX (case-insensitive)
+  assert.deepEqual(
+    model.searchWardrobeItems(items, '#792f3d').map((i) => i.id),
+    ['w-search-rich']
+  );
+
+  // Legacy record without optional metadata remains searchable safely
+  assert.deepEqual(
+    model.searchWardrobeItems(items, 'trousers').map((i) => i.id),
+    ['w-search-legacy']
+  );
+});

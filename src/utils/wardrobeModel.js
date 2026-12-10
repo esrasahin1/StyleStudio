@@ -9,9 +9,13 @@ import {
   normalizeWardrobeStyleTags,
   normalizeWardrobeTopLength,
   WARDROBE_CATEGORY_IDS,
+  WARDROBE_FITS,
   WARDROBE_SEASON_IDS,
+  WARDROBE_SLEEVE_LENGTHS,
   WARDROBE_SORT_OPTIONS,
   WARDROBE_SOURCE_TYPES,
+  WARDROBE_STYLE_TAGS,
+  WARDROBE_TOP_LENGTHS,
 } from '../data/wardrobeTaxonomy';
 import { describeHexColor } from './colorHarmonyGenerator';
 
@@ -20,6 +24,22 @@ export const WARDROBE_SCHEMA_VERSION = 1;
 const ALLOWED_TEMPERATURES = new Set(['warm', 'cool', 'neutral']);
 const ALLOWED_SOURCE_TYPES = new Set(Object.values(WARDROBE_SOURCE_TYPES));
 const ALLOWED_SEASONS = new Set(WARDROBE_SEASON_IDS);
+const FIT_LABEL_MAP = WARDROBE_FITS.reduce((acc, f) => {
+  acc[f.id] = f.label;
+  return acc;
+}, {});
+const SLEEVE_LENGTH_LABEL_MAP = WARDROBE_SLEEVE_LENGTHS.reduce((acc, s) => {
+  acc[s.id] = s.label;
+  return acc;
+}, {});
+const TOP_LENGTH_LABEL_MAP = WARDROBE_TOP_LENGTHS.reduce((acc, l) => {
+  acc[l.id] = l.label;
+  return acc;
+}, {});
+const STYLE_TAG_LABEL_MAP = WARDROBE_STYLE_TAGS.reduce((acc, t) => {
+  acc[t.id] = t.label;
+  return acc;
+}, {});
 const MAX_SECONDARY_COLORS = 3;
 const MAX_TAGS = 20;
 
@@ -482,6 +502,26 @@ export function getGarmentDisplayTitle(item) {
   return typeName || colorName || 'Untitled Garment';
 }
 
+export function getWardrobeImageCandidates(
+  item,
+  { preferThumbnail = true } = {}
+) {
+  if (!item || typeof item !== 'object') {
+    return [];
+  }
+  const thumb =
+    typeof item.thumbnailUri === 'string' ? item.thumbnailUri.trim() : '';
+  const full = typeof item.imageUri === 'string' ? item.imageUri.trim() : '';
+  const ordered = preferThumbnail ? [thumb, full] : [full, thumb];
+  const result = [];
+  for (const uri of ordered) {
+    if (uri && !result.includes(uri)) {
+      result.push(uri);
+    }
+  }
+  return result;
+}
+
 export function searchWardrobeItems(items, query) {
   if (!Array.isArray(items)) {
     return [];
@@ -498,17 +538,48 @@ export function searchWardrobeItems(items, query) {
     if (!item || typeof item !== 'object') {
       return false;
     }
+    const fitLabel =
+      typeof item.fit === 'string' ? FIT_LABEL_MAP[item.fit] || '' : '';
+    const sleeveLabel =
+      typeof item.sleeveLength === 'string'
+        ? SLEEVE_LENGTH_LABEL_MAP[item.sleeveLength] || ''
+        : '';
+    const lengthLabel =
+      typeof item.garmentLength === 'string'
+        ? TOP_LENGTH_LABEL_MAP[item.garmentLength] || ''
+        : '';
+    const styleTagParts = Array.isArray(item.styleTags)
+      ? item.styleTags.flatMap((tag) =>
+          typeof tag === 'string'
+            ? [tag, STYLE_TAG_LABEL_MAP[tag] || '']
+            : []
+        )
+      : [];
+    const secondaryColorParts = Array.isArray(item.secondaryColors)
+      ? item.secondaryColors.flatMap((c) =>
+          c && typeof c === 'object' ? [c.name || '', c.hex || ''] : []
+        )
+      : [];
+
     const haystack = [
       item.title,
       item.garmentType,
       item.category,
       getWardrobeCategoryLabel(item.category),
       item.subcategory,
+      item.fit,
+      fitLabel,
+      fitLabel ? `${fitLabel} fit` : '',
+      item.sleeveLength,
+      sleeveLabel,
+      sleeveLabel ? `${sleeveLabel} sleeve` : '',
+      item.garmentLength,
+      lengthLabel,
+      lengthLabel ? `${lengthLabel} length` : '',
+      ...styleTagParts,
       item.mainColor && item.mainColor.name,
       item.mainColor && item.mainColor.hex,
-      ...(Array.isArray(item.secondaryColors)
-        ? item.secondaryColors.map((c) => (c && c.name) || '')
-        : []),
+      ...secondaryColorParts,
       item.brand,
       item.notes,
       ...(Array.isArray(item.tags) ? item.tags : []),

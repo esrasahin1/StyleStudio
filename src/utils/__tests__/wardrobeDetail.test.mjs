@@ -283,3 +283,54 @@ test('7. Recolor experiment media protection preserves main photo referenced by 
   assert.deepEqual(deletedFiles, [DOC_THUMB_1]);
   assert.ok(res.preservedReasons.includes('image_referenced_by_recolor_experiment'));
 });
+
+test('8. Detail view model formats fit, styleTags, sleeveLength, and garmentLength and omits absent values', () => {
+  const minimal = makeMinimalItem();
+  const minimalVm = detailHelper.formatWardrobeDetailViewModel(minimal);
+  assert.equal(minimalVm.fitLabel, null);
+  assert.equal(minimalVm.sleeveLengthLabel, null);
+  assert.equal(minimalVm.garmentLengthLabel, null);
+  assert.deepEqual(minimalVm.styleTagLabels, []);
+
+  const rich = makeMinimalItem({
+    fit: 'relaxed',
+    sleeveLength: 'three_quarter',
+    garmentLength: 'cropped',
+    styleTags: ['old-money', 'classic'],
+  });
+  const richVm = detailHelper.formatWardrobeDetailViewModel(rich);
+  assert.equal(richVm.fitLabel, 'Relaxed');
+  assert.equal(richVm.sleeveLengthLabel, 'Three-quarter');
+  assert.equal(richVm.garmentLengthLabel, 'Cropped');
+  assert.deepEqual(richVm.styleTagLabels, ['Old Money', 'Classic']);
+});
+
+test('9. getWardrobeImageCandidates orders and deduplicates fallback URIs for cards, pickers, and form previews', () => {
+  const withBoth = { thumbnailUri: DOC_THUMB_1, imageUri: DOC_MAIN_1 };
+  assert.deepEqual(
+    wardrobeModel.getWardrobeImageCandidates(withBoth, { preferThumbnail: true }),
+    [DOC_THUMB_1, DOC_MAIN_1]
+  );
+  assert.deepEqual(
+    wardrobeModel.getWardrobeImageCandidates(withBoth, { preferThumbnail: false }),
+    [DOC_MAIN_1, DOC_THUMB_1]
+  );
+
+  // Deduplicates when thumbnailUri and imageUri are identical
+  const identical = { thumbnailUri: DOC_MAIN_1, imageUri: DOC_MAIN_1 };
+  assert.deepEqual(
+    wardrobeModel.getWardrobeImageCandidates(identical, { preferThumbnail: true }),
+    [DOC_MAIN_1]
+  );
+
+  // Handles missing thumbnailUri, missing imageUri, and null safely
+  assert.deepEqual(
+    wardrobeModel.getWardrobeImageCandidates({ imageUri: DOC_MAIN_1 }),
+    [DOC_MAIN_1]
+  );
+  assert.deepEqual(
+    wardrobeModel.getWardrobeImageCandidates({ thumbnailUri: DOC_THUMB_1 }),
+    [DOC_THUMB_1]
+  );
+  assert.deepEqual(wardrobeModel.getWardrobeImageCandidates(null), []);
+});

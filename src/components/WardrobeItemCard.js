@@ -8,7 +8,10 @@ import {
   View,
 } from 'react-native';
 import { getWardrobeCategoryLabel } from '../data/wardrobeTaxonomy';
-import { getGarmentDisplayTitle } from '../utils/wardrobeModel';
+import {
+  getGarmentDisplayTitle,
+  getWardrobeImageCandidates,
+} from '../utils/wardrobeModel';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -35,12 +38,17 @@ export default function WardrobeItemCard({
   onPress,
   onToggleFavorite,
 }) {
-  const displayUri = (item && (item.thumbnailUri || item.imageUri)) || null;
-  const [imageFailed, setImageFailed] = useState(false);
+  const imageCandidates = getWardrobeImageCandidates(item, {
+    preferThumbnail: true,
+  });
+  const candidateKey = imageCandidates.join('|');
+  const [candidateIndex, setCandidateIndex] = useState(0);
 
   useEffect(() => {
-    setImageFailed(false);
-  }, [displayUri]);
+    setCandidateIndex(0);
+  }, [candidateKey]);
+
+  const displayUri = imageCandidates[candidateIndex] || null;
 
   if (!item) {
     return null;
@@ -85,12 +93,12 @@ export default function WardrobeItemCard({
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
       <View style={styles.imageFrame}>
-        {displayUri && !imageFailed ? (
+        {displayUri ? (
           <Image
             source={{ uri: displayUri }}
             style={styles.cardImage}
             resizeMode="cover"
-            onError={() => setImageFailed(true)}
+            onError={() => setCandidateIndex((idx) => idx + 1)}
             accessibilityLabel={`${title} photograph`}
           />
         ) : (

@@ -2,12 +2,36 @@
 
 import {
   getWardrobeCategoryLabel,
+  WARDROBE_FITS,
   WARDROBE_SEASONS,
+  WARDROBE_SLEEVE_LENGTHS,
+  WARDROBE_STYLE_TAGS,
+  WARDROBE_TOP_LENGTHS,
 } from '../data/wardrobeTaxonomy';
 import { getGarmentDisplayTitle } from './wardrobeModel';
 
 const SEASON_LABEL_MAP = WARDROBE_SEASONS.reduce((acc, s) => {
   acc[s.id] = s.label;
+  return acc;
+}, {});
+
+const FIT_LABEL_MAP = WARDROBE_FITS.reduce((acc, f) => {
+  acc[f.id] = f.label;
+  return acc;
+}, {});
+
+const SLEEVE_LENGTH_LABEL_MAP = WARDROBE_SLEEVE_LENGTHS.reduce((acc, s) => {
+  acc[s.id] = s.label;
+  return acc;
+}, {});
+
+const TOP_LENGTH_LABEL_MAP = WARDROBE_TOP_LENGTHS.reduce((acc, l) => {
+  acc[l.id] = l.label;
+  return acc;
+}, {});
+
+const STYLE_TAG_LABEL_MAP = WARDROBE_STYLE_TAGS.reduce((acc, t) => {
+  acc[t.id] = t.label;
   return acc;
 }, {});
 
@@ -72,6 +96,29 @@ export function formatWardrobeDetailViewModel(item) {
       ? item.subcategory.trim()
       : null;
 
+  const fitLabel =
+    typeof item.fit === 'string' && FIT_LABEL_MAP[item.fit]
+      ? FIT_LABEL_MAP[item.fit]
+      : null;
+
+  const sleeveLengthLabel =
+    typeof item.sleeveLength === 'string' &&
+    SLEEVE_LENGTH_LABEL_MAP[item.sleeveLength]
+      ? SLEEVE_LENGTH_LABEL_MAP[item.sleeveLength]
+      : null;
+
+  const garmentLengthLabel =
+    typeof item.garmentLength === 'string' &&
+    TOP_LENGTH_LABEL_MAP[item.garmentLength]
+      ? TOP_LENGTH_LABEL_MAP[item.garmentLength]
+      : null;
+
+  const styleTagLabels = Array.isArray(item.styleTags)
+    ? item.styleTags
+        .map((id) => STYLE_TAG_LABEL_MAP[id] || null)
+        .filter(Boolean)
+    : [];
+
   const seasons = Array.isArray(item.seasons)
     ? item.seasons
         .map((id) => SEASON_LABEL_MAP[id] || null)
@@ -97,6 +144,10 @@ export function formatWardrobeDetailViewModel(item) {
     secondaryColors,
     brand,
     subcategory,
+    fitLabel,
+    sleeveLengthLabel,
+    garmentLengthLabel,
+    styleTagLabels,
     seasons,
     tags,
     notes,
