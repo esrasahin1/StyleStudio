@@ -15,6 +15,7 @@ import {
   isPersistentDocumentUri,
   isStyleDiaryMediaUri,
   persistImmutableOriginal,
+  persistRecolorWorkingImage,
   persistStyleDiaryImage,
   persistStyleDiaryThumbnail,
   persistWardrobeImage,
@@ -28,8 +29,33 @@ function generateAssetId(prefix = 'asset') {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-async function finalizePickedAsset(pickedAsset, source) {
-  const validation = validateImageCandidate({
+/**
+ * Imports a gallery/camera garment photo for Try Different Colors:
+ * - Persists a format-preserving immutable copy in Paths.document/.../originals/
+ * - Generates a normalized 1536px JPEG (q=0.95) and persists it in Paths.document/.../working/
+ * - Cleans up temporary ImageManipulator cache files in finally
+ * - Rolls back created persistent files if any step fails without touching caller's source URI
+ */
+export async function finalizePickedAsset(
+  pickedAsset,
+  source = IMAGE_SOURCES.GALLERY,
+  deps = {}
+) {
+  const validate = deps.validateImageCandidate || validateImageCandidate;
+  const saveOriginal = deps.persistImmutableOriginal || persistImmutableOriginal;
+  const preprocess = deps.preprocessGarmentImage || preprocessGarmentImage;
+  const saveWorking =
+    deps.persistRecolorWorkingImage || persistRecolorWorkingImage;
+  const checkPersistent =
+    deps.isPersistentDocumentUri || isPersistentDocumentUri;
+  const cleanup = deps.cleanupTempFiles || cleanupTempFiles;
+  const makeAssetId = deps.generateAssetId || generateAssetId;
+
+  if (!pickedAsset || typeof pickedAsset !== 'object') {
+    return { status: 'error', error: 'No image file was provided.', asset: null };
+  }
+
+  const validation = validate({
     uri: pickedAsset.uri,
     width: pickedAsset.width,
     height: pickedAsset.height,
@@ -40,28 +66,103 @@ async function finalizePickedAsset(pickedAsset, source) {
     return { status: 'error', error: validation.error, asset: null };
   }
 
-  const assetId = generateAssetId('garment');
-  const immutableOriginalUri = await persistImmutableOriginal(
-    pickedAsset.uri,
-    assetId
-  );
+  const assetId = makeAssetId('garment');
+  const createdPersistentUris = [];
+  const tempFilesToClean = [];
 
-  const processed = await preprocessGarmentImage({
-    uri: immutableOriginalUri,
-    width: pickedAsset.width,
-    height: pickedAsset.height,
-  });
+  try {
+    const immutableOriginalUri = await saveOriginal(
+      pickedAsset.uri,
+      assetId,
+      pickedAsset.mimeType
+    );
+    if (!immutableOriginalUri || !checkPersistent(immutableOriginalUri)) {
+      if (immutableOriginalUri && immutableOriginalUri !== pickedAsset.uri) {
+        createdPersistentUris.push(immutableOriginalUri);
+      }
+      throw new Error(
+        'Failed to store original garment photo in persistent local storage.'
+      );
+    }
+    createdPersistentUris.push(immutableOriginalUri);
 
-  const asset = createImageAssetRef({
-    id: assetId,
-    originalUri: immutableOriginalUri,
-    workingUri: processed.workingUri,
-    width: processed.width,
-    height: processed.height,
-    source,
-  });
+    const processed = await preprocess({
+      uri: immutableOriginalUri,
+      width: pickedAsset.width,
+      height: pickedAsset.height,
+    });
 
-  return { status: 'ok', error: null, asset };
+    if (
+      processed &&
+      processed.workingUri &&
+      processed.workingUri !== pickedAsset.uri &&
+      processed.workingUri !== immutableOriginalUri
+    ) {
+      tempFilesToClean.push(processed.workingUri);
+    }
+
+    if (
+      !processed ||
+      !processed.workingUri ||
+      !Number.isFinite(processed.width) ||
+      !Number.isFinite(processed.height) ||
+      processed.width < 1 ||
+      processed.height < 1
+    ) {
+      throw new Error('Could not process this garment photo.');
+    }
+
+    const persistentWorkingUri = await saveWorking(
+      processed.workingUri,
+      assetId
+    );
+    if (!persistentWorkingUri || !checkPersistent(persistentWorkingUri)) {
+      if (
+        persistentWorkingUri &&
+        persistentWorkingUri !== pickedAsset.uri &&
+        persistentWorkingUri !== immutableOriginalUri
+      ) {
+        createdPersistentUris.push(persistentWorkingUri);
+      }
+      throw new Error(
+        'Failed to store normalized working image in persistent local storage.'
+      );
+    }
+    createdPersistentUris.push(persistentWorkingUri);
+
+    const asset = createImageAssetRef({
+      id: assetId,
+      originalUri: immutableOriginalUri,
+      workingUri: persistentWorkingUri,
+      width: processed.width,
+      height: processed.height,
+      source,
+    });
+
+    return { status: 'ok', error: null, asset };
+  } catch (err) {
+    const rollbackUris = createdPersistentUris.filter(
+      (uri) => uri && uri !== pickedAsset.uri
+    );
+    if (rollbackUris.length > 0) {
+      cleanup(rollbackUris);
+    }
+    return {
+      status: 'error',
+      error:
+        err && err.message
+          ? err.message
+          : 'Unable to prepare this photo. Please try another image.',
+      asset: null,
+    };
+  } finally {
+    const safeTempUris = tempFilesToClean.filter(
+      (uri) => uri && uri !== pickedAsset.uri
+    );
+    if (safeTempUris.length > 0) {
+      cleanup(safeTempUris);
+    }
+  }
 }
 
 export async function pickGarmentFromGallery() {

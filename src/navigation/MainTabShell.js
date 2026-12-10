@@ -284,9 +284,64 @@ export default function MainTabShell({
   };
 
   const persistRecolorExperiments = (nextEntries) => {
-    recolorWriteQueueRef.current = recolorWriteQueueRef.current.then(() =>
-      saveJson(STORAGE_KEYS.RECOLOR_EXPERIMENTS, nextEntries)
-    );
+    recolorWriteQueueRef.current = recolorWriteQueueRef.current
+      .catch(() => undefined)
+      .then(() => saveJson(STORAGE_KEYS.RECOLOR_EXPERIMENTS, nextEntries))
+      .catch(() => false);
+  };
+
+  /**
+   * Serializes Try Different Colors experiment mutations through recolorWriteQueueRef
+   * so concurrent writes never overwrite one another and failed writes never poison
+   * the queue. Commits ref + React state and returns { ok: true } ONLY after
+   * saveJson() confirms persistence success.
+   */
+  const runSerializedRecolorMutation = (mutateFn) => {
+    const task = recolorWriteQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        const prevList = savedRecolorExperimentsRef.current;
+        const mutation = mutateFn(prevList);
+        if (!mutation || !mutation.ok || !Array.isArray(mutation.next)) {
+          return {
+            ok: false,
+            error:
+              (mutation && mutation.error) ||
+              'Could not update saved experiments.',
+          };
+        }
+
+        let persisted = false;
+        try {
+          persisted = await saveJson(
+            STORAGE_KEYS.RECOLOR_EXPERIMENTS,
+            mutation.next
+          );
+        } catch {
+          persisted = false;
+        }
+
+        if (!persisted) {
+          return {
+            ok: false,
+            error:
+              'Could not save experiment to device storage. Please try again.',
+          };
+        }
+
+        if (typeof mutation.onPersisted === 'function') {
+          mutation.onPersisted();
+        }
+        savedRecolorExperimentsRef.current = mutation.next;
+        setSavedRecolorExperiments(mutation.next);
+
+        return mutation.entry
+          ? { ok: true, entry: mutation.entry }
+          : { ok: true };
+      });
+
+    recolorWriteQueueRef.current = task.catch(() => undefined);
+    return task;
   };
 
   const persistWardrobeItems = (nextItems) => {
@@ -831,33 +886,45 @@ export default function MainTabShell({
     persistPersonalColorProfile(clean);
   };
 
-  const handleSaveRecolorExperiment = (record) => {
-    const cleanList = sanitizeRecolorExperiments([record]);
-    if (cleanList.length === 0) {
-      return;
-    }
-    const cleanEntry = cleanList[0];
-    setSavedRecolorExperiments((prev) => {
-      const next = [cleanEntry, ...prev.filter((item) => item.id !== cleanEntry.id)];
-      savedRecolorExperimentsRef.current = next;
-      persistRecolorExperiments(next);
-      return next;
-    });
-  };
-
-  const handleDeleteRecolorExperiment = (experimentId) => {
-    deletedRecolorIdsRef.current.add(experimentId);
-    setSavedRecolorExperiments((prev) => {
-      const target = prev.find((item) => item.id === experimentId);
-      if (target) {
-        executeSafeExperimentDeletion(target, prev, wardrobeItemsRef.current);
+  const handleSaveRecolorExperiment = (record) =>
+    runSerializedRecolorMutation((prev) => {
+      const cleanList = sanitizeRecolorExperiments([record]);
+      if (cleanList.length === 0) {
+        return {
+          ok: false,
+          error: 'Invalid experiment record. Please try saving again.',
+        };
       }
-      const next = prev.filter((item) => item.id !== experimentId);
-      savedRecolorExperimentsRef.current = next;
-      persistRecolorExperiments(next);
-      return next;
+      const cleanEntry = cleanList[0];
+      const next = [
+        cleanEntry,
+        ...prev.filter((item) => item.id !== cleanEntry.id),
+      ];
+      return {
+        ok: true,
+        next,
+        entry: cleanEntry,
+        onPersisted: () => {
+          deletedRecolorIdsRef.current.delete(cleanEntry.id);
+        },
+      };
     });
-  };
+
+  const handleDeleteRecolorExperiment = (experimentId) =>
+    runSerializedRecolorMutation((prev) => {
+      const target = prev.find((item) => item.id === experimentId) || null;
+      const next = prev.filter((item) => item.id !== experimentId);
+      return {
+        ok: true,
+        next,
+        onPersisted: () => {
+          deletedRecolorIdsRef.current.add(experimentId);
+          if (target) {
+            executeSafeExperimentDeletion(target, prev, wardrobeItemsRef.current);
+          }
+        },
+      };
+    });
 
   const handleCreateWardrobeItem = (input) => {
     const created = createWardrobeItem(input);
@@ -1487,6 +1554,7 @@ export default function MainTabShell({
           <TryDifferentColorsScreen
             onBack={() => setDiscoverRoute({ screen: 'home' })}
             savedExperiments={savedRecolorExperiments}
+            wardrobeItems={wardrobeItems}
             onSaveExperiment={handleSaveRecolorExperiment}
             onDeleteExperiment={handleDeleteRecolorExperiment}
           />

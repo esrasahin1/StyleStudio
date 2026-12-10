@@ -1405,6 +1405,7 @@ const InteractiveMaskCanvas = forwardRef(function InteractiveMaskCanvas(
     onMaskUpdated,
     onPreviewUpdated,
     onExportDone,
+    onExportError,
     onGestureStart,
     onGestureEnd,
     onError,
@@ -1482,9 +1483,16 @@ const InteractiveMaskCanvas = forwardRef(function InteractiveMaskCanvas(
     else if (msg.type === 'MASK_UPDATED' && onMaskUpdated) onMaskUpdated(msg);
     else if (msg.type === 'PREVIEW_UPDATED' && onPreviewUpdated) onPreviewUpdated(msg);
     else if (msg.type === 'EXPORT_DONE' && onExportDone) onExportDone(msg);
+    else if (msg.type === 'EXPORT_ERROR') {
+      if (onExportError) {
+        onExportError(msg);
+      } else if (onError) {
+        onError(msg.error || 'Image processing error.');
+      }
+    }
     else if (msg.type === 'GESTURE_START' && onGestureStart) onGestureStart();
     else if (msg.type === 'GESTURE_END' && onGestureEnd) onGestureEnd();
-    else if ((msg.type === 'IMAGE_ERROR' || msg.type === 'EXPORT_ERROR') && onError) {
+    else if (msg.type === 'IMAGE_ERROR' && onError) {
       onError(msg.error || 'Image processing error.');
     }
   };

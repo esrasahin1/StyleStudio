@@ -3,13 +3,14 @@
 // Never stores image binaries in AsyncStorage.
 
 import { Directory, File, Paths } from 'expo-file-system';
-import { IMAGE_SOURCES } from './contracts';
+import { IMAGE_SOURCES, SUPPORTED_IMAGE_EXTENSIONS } from './contracts';
 
 const ROOT_FOLDER = 'stylestudio';
 const MEDIA_FOLDER = 'media';
 
 const PERSISTENT_MEDIA_CATEGORIES = new Set([
   'originals',
+  'working',
   'masks',
   'experiments',
   'wardrobe',
@@ -17,6 +18,42 @@ const PERSISTENT_MEDIA_CATEGORIES = new Set([
   'style-diary',
   'style-diary-thumbs',
 ]);
+
+const MIME_TO_EXTENSION = Object.freeze({
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+});
+
+const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMAGE_EXTENSIONS);
+
+/**
+ * Derives a safe, supported image extension from mimeType or sourceUri so
+ * immutable originals preserve their real format (jpg, png, webp, heic, heif).
+ */
+export function resolveSafeOriginalExtension(sourceUri, mimeType = null) {
+  if (typeof mimeType === 'string' && mimeType.trim()) {
+    const cleanMime = mimeType.split(';')[0].trim().toLowerCase();
+    if (MIME_TO_EXTENSION[cleanMime]) {
+      return MIME_TO_EXTENSION[cleanMime];
+    }
+  }
+  if (typeof sourceUri === 'string' && sourceUri.trim()) {
+    const cleanPath = sourceUri.trim().split(/[?#]/)[0];
+    const lastSegment = cleanPath.split('/').pop() || '';
+    const dotIdx = lastSegment.lastIndexOf('.');
+    if (dotIdx > 0 && dotIdx < lastSegment.length - 1) {
+      const ext = lastSegment.slice(dotIdx + 1).toLowerCase();
+      if (SUPPORTED_EXT_SET.has(ext)) {
+        return ext === 'jpeg' ? 'jpg' : ext;
+      }
+    }
+  }
+  return 'jpg';
+}
 
 export const STYLE_DIARY_MEDIA_CATEGORIES = Object.freeze({
   MAIN: 'style-diary',
@@ -169,14 +206,41 @@ export function deleteFileSafe(uri) {
 }
 
 /**
- * Copies a gallery/camera photo into an immutable originals directory.
+ * Copies a gallery/camera photo into an immutable originals directory while
+ * preserving its real supported extension (jpg, png, webp, heic, heif).
  * Never modifies the copied file afterward.
  */
-export async function persistImmutableOriginal(sourceUri, assetId) {
+export async function persistImmutableOriginal(
+  sourceUri,
+  assetId,
+  mimeType = null
+) {
+  const ext = resolveSafeOriginalExtension(sourceUri, mimeType);
   const dir = getCategoryDirectory('originals');
-  const dest = new File(dir, `${assetId}.jpg`);
+  const dest = new File(dir, `${assetId}.${ext}`);
   const src = new File(sourceUri);
   await src.copy(dest);
+  if (!dest.exists) {
+    throw new Error('Failed to persist original image to document storage.');
+  }
+  return dest.uri;
+}
+
+/**
+ * Copies a normalized 1536px JPEG working image into persistent Paths.document
+ * storage (stylestudio/media/working/<assetId>-working.jpg) so saved experiments
+ * do not rely on volatile OS cache files.
+ */
+export async function persistRecolorWorkingImage(sourceUri, assetId) {
+  const dir = getCategoryDirectory('working');
+  const dest = new File(dir, `${assetId}-working.jpg`);
+  const src = new File(sourceUri);
+  await src.copy(dest);
+  if (!dest.exists) {
+    throw new Error(
+      'Failed to persist normalized working image to document storage.'
+    );
+  }
   return dest.uri;
 }
 
@@ -514,6 +578,63 @@ export function executeSafeExperimentDeletion(
     ...plan,
     deletedUris,
   };
+}
+
+/**
+ * Pure reference-aware cleanup planner for an unsaved Try Different Colors
+ * session asset (when replaced or unmounted without saving).
+ * Never deletes any URI referenced by a saved experiment or active wardrobe item,
+ * and never touches wardrobe-sourced assets.
+ */
+export function planUnsavedRecolorSessionCleanup(
+  unsavedAsset,
+  savedExperiments = [],
+  wardrobeItems = []
+) {
+  if (!unsavedAsset || typeof unsavedAsset !== 'object') {
+    return { urisToDelete: [], preservedReasons: [] };
+  }
+
+  if (
+    unsavedAsset.source === IMAGE_SOURCES.WARDROBE ||
+    Boolean(unsavedAsset.wardrobeItemId)
+  ) {
+    return {
+      urisToDelete: [],
+      preservedReasons: ['wardrobe_source_protected'],
+    };
+  }
+
+  const experiments = Array.isArray(savedExperiments) ? savedExperiments : [];
+  const wardrobe = Array.isArray(wardrobeItems) ? wardrobeItems : [];
+  const candidates = Array.from(
+    new Set(
+      [unsavedAsset.originalUri, unsavedAsset.workingUri].filter(
+        (u) => typeof u === 'string' && u.trim().length > 0
+      )
+    )
+  );
+
+  const urisToDelete = [];
+  const preservedReasons = [];
+
+  for (const uri of candidates) {
+    if (isUriReferencedByExperiments(uri, experiments)) {
+      if (!preservedReasons.includes('referenced_by_saved_experiment')) {
+        preservedReasons.push('referenced_by_saved_experiment');
+      }
+      continue;
+    }
+    if (isUriReferencedByWardrobe(uri, wardrobe)) {
+      if (!preservedReasons.includes('referenced_by_wardrobe_item')) {
+        preservedReasons.push('referenced_by_wardrobe_item');
+      }
+      continue;
+    }
+    urisToDelete.push(uri);
+  }
+
+  return { urisToDelete, preservedReasons };
 }
 
 function isUriReferencedByStyleDiary(uri, diaryEntries) {

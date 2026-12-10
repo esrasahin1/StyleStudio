@@ -27,9 +27,11 @@ import {
   captureGarmentWithCamera,
   pickGarmentFromGallery,
 } from '../services/imageProcessing/imageInputService';
+import { preprocessGarmentImage } from '../services/imageProcessing/imagePreprocessor';
 import {
   cleanupTempFiles,
   fileExists,
+  planUnsavedRecolorSessionCleanup,
   readFileAsDataUri,
   saveBase64ImageFile,
 } from '../services/imageProcessing/localMediaStore';
@@ -67,17 +69,27 @@ const TOLERANCE_LEVELS = SEGMENTATION_CONFIG.tolerancePresets;
 export default function TryDifferentColorsScreen({
   onBack,
   savedExperiments = [],
+  wardrobeItems = [],
   onSaveExperiment,
   onDeleteExperiment,
 }) {
   const canvasRef = useRef(null);
   const pendingLoadRef = useRef(null);
   const exportResolverRef = useRef(null);
-  const tempFilesRef = useRef([]);
+  const unsavedSessionAssetRef = useRef(null);
+  const isMountedRef = useRef(true);
+  const sessionTokenRef = useRef(0);
+  const isBusyOpRef = useRef(false);
+  const isSaveCommittingRef = useRef(false);
+  const savedExperimentsRef = useRef(savedExperiments);
+  const wardrobeItemsRef = useRef(wardrobeItems);
   const recolorReqIdRef = useRef(0);
   const pendingRecolorRef = useRef(null);
   const recolorThrottleTimerRef = useRef(null);
   const lastRecolorDispatchRef = useRef(0);
+
+  savedExperimentsRef.current = savedExperiments;
+  wardrobeItemsRef.current = wardrobeItems;
 
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [stage, setStage] = useState('select'); // 'select' | 'recolor' | 'compare'
@@ -86,6 +98,7 @@ export default function TryDifferentColorsScreen({
   const [statusMessage, setStatusMessage] = useState('');
 
   const [activeAsset, setActiveAsset] = useState(null);
+  const [originalCompareUri, setOriginalCompareUri] = useState(null);
   const [canvasReady, setCanvasReady] = useState(false);
   const [tool, setTool] = useState('tap'); // 'tap' | 'brush' | 'erase'
   const [brushSize, setBrushSize] = useState(26);
@@ -98,16 +111,54 @@ export default function TryDifferentColorsScreen({
   const [previewDataUri, setPreviewDataUri] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Clean up any temporary session files and pending throttle timers when leaving the screen
+  const cleanupUnsavedAsset = (asset) => {
+    if (!asset) return;
+    const plan = planUnsavedRecolorSessionCleanup(
+      asset,
+      savedExperimentsRef.current,
+      wardrobeItemsRef.current
+    );
+    if (plan.urisToDelete.length > 0) {
+      cleanupTempFiles(plan.urisToDelete);
+    }
+  };
+
+  const settleCanvasExport = (reqId, { ok, info, error }) => {
+    const pending = exportResolverRef.current;
+    if (!pending) return;
+    if (reqId && pending.reqId !== reqId) return;
+    if (pending.timeoutId) {
+      clearTimeout(pending.timeoutId);
+    }
+    exportResolverRef.current = null;
+    if (ok) {
+      pending.resolve(info);
+    } else {
+      pending.reject(error || new Error('Could not export image.'));
+    }
+  };
+
+  // Clean up any unsaved session files, pending export timers, and throttle timers on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      sessionTokenRef.current += 1;
       if (recolorThrottleTimerRef.current) {
         clearTimeout(recolorThrottleTimerRef.current);
         recolorThrottleTimerRef.current = null;
       }
-      if (tempFilesRef.current.length > 0) {
-        cleanupTempFiles(tempFilesRef.current);
-        tempFilesRef.current = [];
+      if (exportResolverRef.current) {
+        const pending = exportResolverRef.current;
+        if (pending.timeoutId) {
+          clearTimeout(pending.timeoutId);
+        }
+        exportResolverRef.current = null;
+        pending.reject(new Error('Screen closed before export completed.'));
+      }
+      if (unsavedSessionAssetRef.current && !isSaveCommittingRef.current) {
+        cleanupUnsavedAsset(unsavedSessionAssetRef.current);
+        unsavedSessionAssetRef.current = null;
       }
     };
   }, []);
@@ -148,10 +199,20 @@ export default function TryDifferentColorsScreen({
   };
 
   const loadAssetIntoCanvas = async (asset, options = {}) => {
-    const workingDataUri = await readFileAsDataUri(asset.workingUri, 'image/jpeg');
+    const workingDataUri =
+      options.workingDataUri ||
+      (await readFileAsDataUri(asset.workingUri, 'image/jpeg'));
     let maskDataUri = null;
     if (options.maskUri && fileExists(options.maskUri)) {
       maskDataUri = await readFileAsDataUri(options.maskUri, 'image/png');
+    }
+
+    if (
+      !isMountedRef.current ||
+      (typeof options.sessionToken === 'number' &&
+        sessionTokenRef.current !== options.sessionToken)
+    ) {
+      return null;
     }
 
     const payload = {
@@ -169,6 +230,7 @@ export default function TryDifferentColorsScreen({
     } else {
       pendingLoadRef.current = payload;
     }
+    return workingDataUri;
   };
 
   const handleCanvasReady = () => {
@@ -181,6 +243,12 @@ export default function TryDifferentColorsScreen({
   };
 
   const handleImportPhoto = async (mode) => {
+    if (isBusyOpRef.current || isSaving) {
+      return;
+    }
+    isBusyOpRef.current = true;
+    const token = ++sessionTokenRef.current;
+
     setErrorMessage('');
     setStatusMessage('');
     setBusyMessage(mode === 'camera' ? 'Opening camera...' : 'Preparing photo...');
@@ -190,23 +258,31 @@ export default function TryDifferentColorsScreen({
           ? await captureGarmentWithCamera()
           : await pickGarmentFromGallery();
 
+      // If screen unmounted or a newer session superseded this import, safely clean up its new files
+      if (!isMountedRef.current || sessionTokenRef.current !== token) {
+        if (res && res.status === 'ok' && res.asset) {
+          cleanupUnsavedAsset(res.asset);
+        }
+        return;
+      }
+
       if (res.status === 'canceled') {
-        setBusyMessage('');
         return;
       }
       if (res.status !== 'ok' || !res.asset) {
         setErrorMessage(res.error || 'Could not load selected photo.');
-        setBusyMessage('');
         return;
       }
 
-      // Discard previous unsaved temp files if replacing photo
-      if (tempFilesRef.current.length > 0) {
-        cleanupTempFiles(tempFilesRef.current);
-        tempFilesRef.current = [];
+      // Safely reclaim previous unsaved session files before switching to the new photo
+      const previousUnsaved = unsavedSessionAssetRef.current;
+      unsavedSessionAssetRef.current = res.asset;
+      if (previousUnsaved && previousUnsaved.id !== res.asset.id) {
+        cleanupUnsavedAsset(previousUnsaved);
       }
 
       setActiveAsset(res.asset);
+      setOriginalCompareUri(null);
       setStage('select');
       setTool('tap');
       setMaskCoverage(0);
@@ -214,18 +290,29 @@ export default function TryDifferentColorsScreen({
       setHasAppliedColor(false);
       setPreviewDataUri(null);
 
-      await loadAssetIntoCanvas(res.asset, { showMaskOverlay: true });
+      await loadAssetIntoCanvas(res.asset, {
+        showMaskOverlay: true,
+        sessionToken: token,
+      });
+      if (!isMountedRef.current || sessionTokenRef.current !== token) {
+        return;
+      }
       setStatusMessage(
         'Tap the garment to select it, then refine with Brush or Eraser if needed.'
       );
     } catch (err) {
-      setErrorMessage(
-        err && err.message
-          ? err.message
-          : 'Unable to prepare this photo. Please try another image.'
-      );
+      if (isMountedRef.current && sessionTokenRef.current === token) {
+        setErrorMessage(
+          err && err.message
+            ? err.message
+            : 'Unable to prepare this photo. Please try another image.'
+        );
+      }
     } finally {
-      setBusyMessage('');
+      isBusyOpRef.current = false;
+      if (isMountedRef.current && sessionTokenRef.current === token) {
+        setBusyMessage('');
+      }
     }
   };
 
@@ -307,37 +394,59 @@ export default function TryDifferentColorsScreen({
         reject(new Error('Canvas is not ready.'));
         return;
       }
-      const reqId = `exp-${Date.now()}`;
-      exportResolverRef.current = { reqId, resolve, reject };
-      canvasRef.current.exportAssets(reqId);
-      setTimeout(() => {
-        if (exportResolverRef.current && exportResolverRef.current.reqId === reqId) {
-          exportResolverRef.current = null;
-          reject(new Error('Export timed out. Please try again.'));
-        }
+      if (exportResolverRef.current) {
+        settleCanvasExport(exportResolverRef.current.reqId, {
+          ok: false,
+          error: new Error('Previous export was superseded.'),
+        });
+      }
+      const reqId = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const timeoutId = setTimeout(() => {
+        settleCanvasExport(reqId, {
+          ok: false,
+          error: new Error('Export timed out. Please try again.'),
+        });
       }, 10000);
+      exportResolverRef.current = { reqId, resolve, reject, timeoutId };
+      canvasRef.current.exportAssets(reqId);
     });
 
   const handleSaveCurrentExperiment = async () => {
+    if (isBusyOpRef.current || isSaving) {
+      return;
+    }
     if (!activeAsset || !hasAppliedColor || maskCoverage <= 0.001) {
       setErrorMessage('Select a garment and apply a new color before saving.');
       return;
     }
+    isBusyOpRef.current = true;
+    const token = sessionTokenRef.current;
+    const createdFiles = [];
+
     setErrorMessage('');
+    setStatusMessage('');
     setIsSaving(true);
     try {
       const exported = await requestCanvasExport();
+      if (!isMountedRef.current || sessionTokenRef.current !== token) {
+        return;
+      }
+
+      isSaveCommittingRef.current = true;
       const expId = `recolor-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const resultUri = await saveBase64ImageFile(
         exported.resultDataUri,
         'experiments',
         `${expId}.jpg`
       );
+      createdFiles.push(resultUri);
+
       const maskUri = await saveBase64ImageFile(
         exported.maskDataUri,
         'masks',
         `${expId}-mask.png`
       );
+      createdFiles.push(maskUri);
 
       const colorInfo = describeHexColor(targetHex);
       const record = createExperimentRecord({
@@ -355,49 +464,123 @@ export default function TryDifferentColorsScreen({
         height: activeAsset.height,
       });
 
-      if (onSaveExperiment) {
-        onSaveExperiment(record);
+      if (!onSaveExperiment) {
+        throw new Error('Could not save experiment locally.');
       }
-      setStatusMessage(`Saved "${colorInfo.name}" (${record.targetHex}) experiment locally.`);
+
+      const saveResult = await onSaveExperiment(record);
+      if (!saveResult || !saveResult.ok) {
+        throw new Error(
+          (saveResult && saveResult.error) || 'Could not save experiment locally.'
+        );
+      }
+
+      // Ownership of originalUri + workingUri has transferred to savedExperiments
+      if (
+        unsavedSessionAssetRef.current &&
+        unsavedSessionAssetRef.current.id === activeAsset.id
+      ) {
+        unsavedSessionAssetRef.current = null;
+      }
+
+      if (isMountedRef.current && sessionTokenRef.current === token) {
+        setStatusMessage(
+          `Saved "${colorInfo.name}" (${record.targetHex}) experiment locally.`
+        );
+      }
     } catch (err) {
-      setErrorMessage(
-        err && err.message ? err.message : 'Could not save experiment locally.'
-      );
+      // Roll back newly created result/mask files while preserving unsavedSessionAssetRef for retry
+      if (createdFiles.length > 0) {
+        cleanupTempFiles(createdFiles);
+      }
+      // If screen unmounted while save was committing and persistence failed, reclaim unreferenced session files
+      if (!isMountedRef.current && unsavedSessionAssetRef.current) {
+        cleanupUnsavedAsset(unsavedSessionAssetRef.current);
+        unsavedSessionAssetRef.current = null;
+      }
+      if (isMountedRef.current && sessionTokenRef.current === token) {
+        setErrorMessage(
+          err && err.message ? err.message : 'Could not save experiment locally.'
+        );
+      }
     } finally {
-      setIsSaving(false);
+      isSaveCommittingRef.current = false;
+      isBusyOpRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
   const handleReopenExperiment = async (exp) => {
-    setErrorMessage('');
-    setStatusMessage('');
-    const sourceUri = fileExists(exp.workingUri)
-      ? exp.workingUri
-      : fileExists(exp.originalUri)
-        ? exp.originalUri
-        : null;
+    if (isBusyOpRef.current || isSaving) {
+      return;
+    }
+    const hasWorking = fileExists(exp.workingUri);
+    const hasOriginal = fileExists(exp.originalUri);
 
-    if (!sourceUri) {
+    if (!hasWorking && !hasOriginal) {
       setErrorMessage(
         'The local image file for this experiment is no longer available on this device.'
       );
       return;
     }
 
+    isBusyOpRef.current = true;
+    const token = ++sessionTokenRef.current;
+    let tempRecoveredWorkingUri = null;
+
+    setErrorMessage('');
+    setStatusMessage('');
     setBusyMessage('Reopening saved experiment...');
     try {
+      let loadUri = exp.workingUri;
+      let resolvedWidth = exp.width || 750;
+      let resolvedHeight = exp.height || 1000;
+
+      // Backward compatibility: if a legacy saved experiment's cached workingUri was evicted,
+      // safely reprocess its persistent originalUri into a temporary normalized JPEG and clean up afterward.
+      if (!hasWorking && hasOriginal) {
+        const recovered = await preprocessGarmentImage({
+          uri: exp.originalUri,
+          width: exp.width || undefined,
+          height: exp.height || undefined,
+        });
+        if (!recovered || !recovered.workingUri) {
+          throw new Error('Could not recover saved image for editing.');
+        }
+        loadUri = recovered.workingUri;
+        if (recovered.workingUri !== exp.originalUri) {
+          tempRecoveredWorkingUri = recovered.workingUri;
+        }
+        if (recovered.width > 0) resolvedWidth = recovered.width;
+        if (recovered.height > 0) resolvedHeight = recovered.height;
+      }
+
+      const workingDataUri = await readFileAsDataUri(loadUri, 'image/jpeg');
+      if (!isMountedRef.current || sessionTokenRef.current !== token) {
+        return;
+      }
+
+      // Safely reclaim any prior unsaved import before switching to the reopened saved experiment
+      if (unsavedSessionAssetRef.current && !isSaveCommittingRef.current) {
+        cleanupUnsavedAsset(unsavedSessionAssetRef.current);
+        unsavedSessionAssetRef.current = null;
+      }
+
       const reopenedAsset = {
         id: exp.sourceAssetId,
         originalUri: exp.originalUri,
-        workingUri: sourceUri,
-        width: exp.width || 750,
-        height: exp.height || 1000,
+        workingUri: hasWorking ? exp.workingUri : exp.originalUri,
+        width: resolvedWidth,
+        height: resolvedHeight,
         source: exp.sourceType,
         wardrobeItemId: exp.wardrobeItemId || null,
         immutable: true,
         createdAt: exp.createdAt,
       };
       setActiveAsset(reopenedAsset);
+      setOriginalCompareUri(hasWorking ? null : workingDataUri);
       setTargetHex(exp.targetHex);
       setHasAppliedColor(true);
       setStage('recolor');
@@ -408,26 +591,68 @@ export default function TryDifferentColorsScreen({
       }
 
       await loadAssetIntoCanvas(reopenedAsset, {
+        workingDataUri,
         maskUri: exp.maskUri,
         initialTargetHex: exp.targetHex,
         showMaskOverlay: false,
         editingEnabled: false,
+        sessionToken: token,
       });
+      if (!isMountedRef.current || sessionTokenRef.current !== token) {
+        return;
+      }
       setStatusMessage(
         `Reopened ${exp.targetColorName} (${exp.targetHex}). Change the color or edit the mask anytime.`
       );
     } catch {
-      setErrorMessage('Could not reopen this saved experiment.');
+      if (isMountedRef.current && sessionTokenRef.current === token) {
+        setErrorMessage('Could not reopen this saved experiment.');
+      }
     } finally {
-      setBusyMessage('');
+      if (tempRecoveredWorkingUri) {
+        cleanupTempFiles([tempRecoveredWorkingUri]);
+      }
+      isBusyOpRef.current = false;
+      if (isMountedRef.current && sessionTokenRef.current === token) {
+        setBusyMessage('');
+      }
     }
   };
 
-  const handleDeleteSaved = (exp) => {
-    if (onDeleteExperiment) {
-      onDeleteExperiment(exp.id);
+  const handleDeleteSaved = async (exp) => {
+    if (isBusyOpRef.current || isSaving) {
+      return;
     }
-    setStatusMessage('Experiment removed from this device.');
+    if (!onDeleteExperiment) {
+      return;
+    }
+    isBusyOpRef.current = true;
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      const res = await onDeleteExperiment(exp.id);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (!res || !res.ok) {
+        setErrorMessage(
+          (res && res.error) ||
+            'Could not remove experiment from device storage. Please try again.'
+        );
+        return;
+      }
+      setStatusMessage('Experiment removed from this device.');
+    } catch (err) {
+      if (isMountedRef.current) {
+        setErrorMessage(
+          err && err.message
+            ? err.message
+            : 'Could not remove experiment from device storage. Please try again.'
+        );
+      }
+    } finally {
+      isBusyOpRef.current = false;
+    }
   };
 
   const aspectRatio =
@@ -474,10 +699,12 @@ export default function TryDifferentColorsScreen({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Upload garment photo from gallery"
+            disabled={Boolean(busyMessage) || isSaving}
             onPress={() => handleImportPhoto('gallery')}
             style={({ pressed }) => [
               styles.sourceBtn,
               styles.sourceBtnPrimary,
+              (Boolean(busyMessage) || isSaving) && styles.secondaryBtnDisabled,
               pressed && styles.btnPressed,
             ]}
           >
@@ -486,10 +713,12 @@ export default function TryDifferentColorsScreen({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Take garment photo with camera"
+            disabled={Boolean(busyMessage) || isSaving}
             onPress={() => handleImportPhoto('camera')}
             style={({ pressed }) => [
               styles.sourceBtn,
               styles.sourceBtnSecondary,
+              (Boolean(busyMessage) || isSaving) && styles.secondaryBtnDisabled,
               pressed && styles.btnPressed,
             ]}
           >
@@ -586,8 +815,10 @@ export default function TryDifferentColorsScreen({
             {/* Stage 3: Before / After Split Slider Comparison */}
             {stage === 'compare' ? (
               <BeforeAfterComparison
-                originalUri={activeAsset.workingUri}
-                recoloredUri={previewDataUri || activeAsset.workingUri}
+                originalUri={originalCompareUri || activeAsset.workingUri}
+                recoloredUri={
+                  previewDataUri || originalCompareUri || activeAsset.workingUri
+                }
                 aspectRatio={aspectRatio}
                 onGestureStart={() => setScrollEnabled(false)}
                 onGestureEnd={() => setScrollEnabled(true)}
@@ -668,14 +899,18 @@ export default function TryDifferentColorsScreen({
                   }
                 }}
                 onExportDone={(info) => {
-                  if (
-                    exportResolverRef.current &&
-                    exportResolverRef.current.reqId === info.requestId
-                  ) {
-                    const { resolve } = exportResolverRef.current;
-                    exportResolverRef.current = null;
-                    resolve(info);
-                  }
+                  settleCanvasExport(info && info.requestId, {
+                    ok: true,
+                    info,
+                  });
+                }}
+                onExportError={(info) => {
+                  const message =
+                    (info && info.error) || 'Could not export image.';
+                  settleCanvasExport(info && info.requestId, {
+                    ok: false,
+                    error: new Error(message),
+                  });
                 }}
                 onGestureStart={() => setScrollEnabled(false)}
                 onGestureEnd={() => setScrollEnabled(true)}
