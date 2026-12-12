@@ -132,9 +132,9 @@ function formatWeatherSummary(snapshot) {
           : '';
   const parts = [snapshot.conditionLabel, tempText].filter(Boolean);
   if (typeof snapshot.precipitationProbMax === 'number') {
-    parts.push(`${snapshot.precipitationProbMax}% rain`);
+    parts.push(`Up to ${snapshot.precipitationProbMax}% rain`);
   }
-  return parts.join(' · ');
+  return `Trip Overview\n${parts.join(' · ')}`;
 }
 
 /**

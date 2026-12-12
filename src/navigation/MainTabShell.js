@@ -46,6 +46,7 @@ import {
 } from '../utils/avatarProfileModel';
 import {
   loadAvatarProfile,
+  loadHomeWeatherCache,
   loadJson,
   loadNotificationHistory,
   loadNotificationPreferences,
@@ -56,6 +57,7 @@ import {
   loadSuitcaseTrips,
   loadUserStyleProfile,
   loadWardrobeItems,
+  loadWeatherLocation,
   normalizeColorSignature,
   sanitizePersonalColorProfile,
   sanitizeRecolorExperiments,
@@ -63,6 +65,7 @@ import {
   sanitizeSavedOutfits,
   sanitizeWardrobeItems,
   saveAvatarProfile,
+  saveHomeWeatherCache,
   saveJson,
   saveNotificationHistory,
   saveNotificationPreferences,
@@ -73,8 +76,19 @@ import {
   saveSuitcaseTrips,
   saveUserStyleProfile,
   saveWardrobeItems,
+  saveWeatherLocation,
   STORAGE_KEYS,
 } from '../utils/localStorage';
+import {
+  fetchDestinationWeather,
+  OPEN_METEO_MAX_FORECAST_DAYS,
+} from '../utils/suitcaseWeatherService';
+import {
+  buildLocationCacheKey,
+  findDestinationsNeedingPlannerForecast,
+  hasValidWeatherLocation,
+  isHomeWeatherCacheFresh,
+} from '../utils/weatherLocationModel';
 import {
   preserveLinkedTravelLookTitleOnDelete,
   preserveLinkedTripTravelLookTitlesOnDelete,
@@ -281,6 +295,15 @@ export default function MainTabShell({
     canAskAgain: true,
   });
   const [notificationsReadyToSync, setNotificationsReadyToSync] = useState(false);
+  const [weatherLocation, setWeatherLocation] = useState(null);
+  const [homeWeatherSnapshot, setHomeWeatherSnapshot] = useState(null);
+  const [homeWeatherLoading, setHomeWeatherLoading] = useState(false);
+  const [homeWeatherError, setHomeWeatherError] = useState('');
+  const homeWeatherCacheRef = useRef(null);
+  const hasSavedWeatherLocationInSessionRef = useRef(false);
+  const homeWeatherInFlightKeyRef = useRef(null);
+  const tripDestWeatherInFlightRef = useRef(new Set());
+  const tripDestWeatherLastAttemptRef = useRef(new Map());
   const notificationPreferencesRef = useRef(notificationPreferences);
   const notificationPermissionRef = useRef(notificationPermission);
   const hasSavedNotificationPreferencesInSessionRef = useRef(false);
@@ -852,6 +875,28 @@ export default function MainTabShell({
       }
     }
 
+    async function hydrateWeatherLocationAndCache() {
+      const [restoredLoc, restoredCache] = await Promise.all([
+        loadWeatherLocation(),
+        loadHomeWeatherCache(),
+      ]);
+      if (!isMounted) {
+        return;
+      }
+      if (restoredCache) {
+        homeWeatherCacheRef.current = restoredCache;
+      }
+      if (!hasSavedWeatherLocationInSessionRef.current && restoredLoc) {
+        setWeatherLocation(restoredLoc);
+        if (
+          restoredCache &&
+          restoredCache.locationKey === buildLocationCacheKey(restoredLoc)
+        ) {
+          setHomeWeatherSnapshot(restoredCache.snapshot);
+        }
+      }
+    }
+
     async function hydratePendingWeatherAdvisories() {
       let stored = null;
       try {
@@ -893,6 +938,7 @@ export default function MainTabShell({
     hydrateAvatarProfile();
     hydrateUserStyleProfile();
     hydrateStyleDiaryEntries();
+    hydrateWeatherLocationAndCache();
     configureLocalNotificationHandler();
     const prefTask = hydrateNotificationPreferences();
     const permTask = getLocalNotificationPermissionStatus().then((perm) => {
@@ -917,6 +963,170 @@ export default function MainTabShell({
       Boolean(notificationPreferences?.enabled && notificationPermission?.granted)
     );
   }, [notificationPreferences?.enabled, notificationPermission?.granted]);
+
+  // Fetch 16-day Open-Meteo daily forecast for the saved Profile weather location
+  // with local cache reuse (avoids duplicate calls for the same location & period).
+  useEffect(() => {
+    if (!hasValidWeatherLocation(weatherLocation)) {
+      return;
+    }
+    const cacheKey = buildLocationCacheKey(weatherLocation);
+    if (!cacheKey) {
+      return;
+    }
+    if (isHomeWeatherCacheFresh(homeWeatherCacheRef.current, weatherLocation)) {
+      setHomeWeatherSnapshot(homeWeatherCacheRef.current.snapshot);
+      setHomeWeatherError('');
+      return;
+    }
+    if (homeWeatherInFlightKeyRef.current === cacheKey) {
+      return;
+    }
+
+    let cancelled = false;
+    homeWeatherInFlightKeyRef.current = cacheKey;
+    setHomeWeatherLoading(true);
+    setHomeWeatherError('');
+
+    const today = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const toDateKey = (d) =>
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const endDate = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() + (OPEN_METEO_MAX_FORECAST_DAYS - 1),
+      12,
+      0,
+      0,
+      0
+    );
+
+    fetchDestinationWeather({
+      destinationId: 'home-location',
+      destinationName: weatherLocation.label,
+      latitude: weatherLocation.latitude,
+      longitude: weatherLocation.longitude,
+      arrivalDate: toDateKey(today),
+      departureDate: toDateKey(endDate),
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (res && res.ok && res.snapshot) {
+          homeWeatherCacheRef.current = {
+            locationKey: cacheKey,
+            snapshot: res.snapshot,
+          };
+          setHomeWeatherSnapshot(res.snapshot);
+          setHomeWeatherError('');
+          await saveHomeWeatherCache(weatherLocation, res.snapshot).catch(
+            () => false
+          );
+        } else {
+          setHomeWeatherError(
+            res?.error || 'Could not load the daily forecast right now.'
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHomeWeatherError('Could not load the daily forecast right now.');
+        }
+      })
+      .finally(() => {
+        if (homeWeatherInFlightKeyRef.current === cacheKey) {
+          homeWeatherInFlightKeyRef.current = null;
+        }
+        if (!cancelled) {
+          setHomeWeatherLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [weatherLocation]);
+
+  const handleSaveWeatherLocation = async (nextLocation) => {
+    const ok = await saveWeatherLocation(nextLocation).catch(() => false);
+    if (ok) {
+      hasSavedWeatherLocationInSessionRef.current = true;
+      const nextKey = buildLocationCacheKey(nextLocation);
+      if (homeWeatherCacheRef.current?.locationKey !== nextKey) {
+        homeWeatherCacheRef.current = null;
+        setHomeWeatherSnapshot(null);
+      }
+      setHomeWeatherError('');
+      setWeatherLocation(nextLocation);
+    }
+    return ok;
+  };
+
+  // Automatically refreshes missing/stale Suitcase destination forecasts for
+  // visible Outfit Planner dates inside the 16-day Open-Meteo window.
+  // Deduplicates concurrent requests and throttles retries after failures.
+  const handleEnsurePlannerTripWeather = async (dateKeys) => {
+    const trips = suitcaseStateRef.current?.trips || [];
+    const nowMs = Date.now();
+    const candidates = findDestinationsNeedingPlannerForecast(trips, dateKeys, {
+      nowMs,
+    });
+    const toFetch = candidates.filter(({ tripId, destination }) => {
+      const key = `${tripId}:${destination.destinationId}`;
+      if (tripDestWeatherInFlightRef.current.has(key)) {
+        return false;
+      }
+      const lastAttempt = tripDestWeatherLastAttemptRef.current.get(key) || 0;
+      if (nowMs - lastAttempt < 10 * 60 * 1000) {
+        return false;
+      }
+      return true;
+    });
+    if (toFetch.length === 0) {
+      return;
+    }
+
+    for (const { tripId, destination } of toFetch) {
+      const key = `${tripId}:${destination.destinationId}`;
+      tripDestWeatherInFlightRef.current.add(key);
+      tripDestWeatherLastAttemptRef.current.set(key, nowMs);
+    }
+
+    try {
+      const settled = await Promise.allSettled(
+        toFetch.map(({ destination }) => fetchDestinationWeather(destination))
+      );
+      const updatesByTripId = new Map();
+      settled.forEach((outcome, idx) => {
+        const { tripId, destination } = toFetch[idx];
+        const key = `${tripId}:${destination.destinationId}`;
+        tripDestWeatherInFlightRef.current.delete(key);
+        if (
+          outcome.status === 'fulfilled' &&
+          outcome.value?.ok &&
+          outcome.value.snapshot
+        ) {
+          if (!updatesByTripId.has(tripId)) {
+            updatesByTripId.set(tripId, []);
+          }
+          updatesByTripId.get(tripId).push({
+            ...destination,
+            weatherSnapshot: outcome.value.snapshot,
+          });
+        }
+      });
+
+      for (const [tripId, updatedDests] of updatesByTripId.entries()) {
+        handleApplySuitcaseWeatherSnapshots(tripId, updatedDests);
+      }
+    } finally {
+      for (const { tripId, destination } of toFetch) {
+        tripDestWeatherInFlightRef.current.delete(
+          `${tripId}:${destination.destinationId}`
+        );
+      }
+    }
+  };
 
   // Reconcile local OS scheduled notifications whenever preferences, plans, trips, or permission change.
   useEffect(() => {
@@ -2097,12 +2307,14 @@ export default function MainTabShell({
         personalColorProfile={personalColorProfile}
         styleDiaryEntries={styleDiaryState.entries}
         notificationPreferences={notificationPreferences}
+        weatherLocation={weatherLocation}
         onOpenStyleDiaryAlbum={() =>
           setProfileRoute({ screen: 'styleDiaryAlbum' })
         }
         onOpenNotificationSettings={() =>
           setProfileRoute({ screen: 'notificationSettings' })
         }
+        onSaveWeatherLocation={handleSaveWeatherLocation}
         onSaveUserStyleProfile={handleSaveUserStyleProfile}
         onNavigateToCreateAccount={onNavigateToCreateAccount}
         onNavigateToSignIn={onNavigateToSignIn}
@@ -2251,6 +2463,10 @@ export default function MainTabShell({
                 savedOutfits={savedOutfits}
                 userStyleProfile={userStyleProfile}
                 personalColorProfile={personalColorProfile}
+                homeWeatherLocation={weatherLocation}
+                homeWeatherSnapshot={homeWeatherSnapshot}
+                homeWeatherLoading={homeWeatherLoading}
+                homeWeatherError={homeWeatherError}
                 weatherOutfitAlerts={pendingWeatherOutfitAlerts}
                 onApplyWeatherAlternative={handleApplyWeatherAlternative}
                 onKeepOriginalWeatherAlert={handleKeepOriginalWeatherAlert}
@@ -2260,6 +2476,8 @@ export default function MainTabShell({
                 onCreateOutfit={handleCreateOutfit}
                 onOpenOutfitStudio={() => onSelectTab('studio')}
                 onOpenWardrobe={() => onSelectTab('wardrobe')}
+                onOpenProfile={() => onSelectTab('profile')}
+                onEnsureTripWeather={handleEnsurePlannerTripWeather}
               />
             )}
           </View>

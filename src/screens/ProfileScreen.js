@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import ColorPickerWheel from '../components/ColorPickerWheel';
+import WeatherLocationCard from '../components/WeatherLocationCard';
 import { DISCOVER_STYLES } from '../data/discoverStyles';
 import { hsvToHex } from '../utils/colorHarmony';
 import { evaluatePersonalColorProfile } from '../utils/personalColor';
@@ -60,8 +61,10 @@ export default function ProfileScreen({
   personalColorProfile = null,
   styleDiaryEntries = [],
   notificationPreferences = null,
+  weatherLocation = null,
   onOpenStyleDiaryAlbum,
   onOpenNotificationSettings,
+  onSaveWeatherLocation,
   onSaveUserStyleProfile,
   onNavigateToCreateAccount,
   onNavigateToSignIn,
@@ -707,6 +710,16 @@ export default function ProfileScreen({
               </Text>
             </Pressable>
           ) : null}
+        </View>
+
+        <View style={styles.divider} />
+
+        {/* Weather Location Card (Daily Weather Calendar) */}
+        <View style={styles.section}>
+          <WeatherLocationCard
+            weatherLocation={weatherLocation}
+            onSaveWeatherLocation={onSaveWeatherLocation}
+          />
         </View>
 
         <View style={styles.divider} />

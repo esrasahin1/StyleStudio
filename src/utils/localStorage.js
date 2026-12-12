@@ -18,6 +18,10 @@ import { validateAndNormalizeStyleDiaryState } from './styleDiaryModel';
 import { validateAndNormalizeSuitcaseState } from './suitcaseModel';
 import { validateAndNormalizeUserStyleProfile } from './userStyleProfileModel';
 import { validateAndNormalizeWardrobeItem } from './wardrobeModel';
+import {
+  buildLocationCacheKey,
+  sanitizeWeatherLocation,
+} from './weatherLocationModel';
 
 export const STORAGE_KEYS = {
   SAVED_COLOR_MATCHES: '@stylestudio/savedColorMatches',
@@ -33,6 +37,8 @@ export const STORAGE_KEYS = {
   NOTIFICATION_PREFERENCES: '@stylestudio/notificationPreferences',
   NOTIFICATION_HISTORY: '@stylestudio/notificationHistory',
   PENDING_WEATHER_ADVISORIES: '@stylestudio/pendingWeatherAdvisories',
+  WEATHER_LOCATION: '@stylestudio/weatherLocation',
+  HOME_WEATHER_CACHE: '@stylestudio/homeWeatherCache',
 };
 
 /**
@@ -660,4 +666,51 @@ export async function savePendingWeatherAdvisories(
     return false;
   }
   return saveJson(STORAGE_KEYS.PENDING_WEATHER_ADVISORIES, clean, storage);
+}
+
+/**
+ * Profile Weather Location (Automatic or Manual City) and cached 16-day
+ * Open-Meteo snapshot for non-travel Planner dates.
+ */
+export async function loadWeatherLocation(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.WEATHER_LOCATION, null, storage);
+  return sanitizeWeatherLocation(stored);
+}
+
+export async function saveWeatherLocation(location, storage = AsyncStorage) {
+  const clean = sanitizeWeatherLocation(location);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.WEATHER_LOCATION, clean, storage);
+}
+
+export async function loadHomeWeatherCache(storage = AsyncStorage) {
+  const stored = await loadJson(STORAGE_KEYS.HOME_WEATHER_CACHE, null, storage);
+  if (
+    !stored ||
+    typeof stored !== 'object' ||
+    typeof stored.locationKey !== 'string' ||
+    !stored.snapshot ||
+    typeof stored.snapshot !== 'object'
+  ) {
+    return null;
+  }
+  return stored;
+}
+
+export async function saveHomeWeatherCache(
+  location,
+  snapshot,
+  storage = AsyncStorage
+) {
+  const locationKey = buildLocationCacheKey(location);
+  if (!locationKey || !snapshot || typeof snapshot !== 'object') {
+    return false;
+  }
+  return saveJson(
+    STORAGE_KEYS.HOME_WEATHER_CACHE,
+    { locationKey, snapshot },
+    storage
+  );
 }

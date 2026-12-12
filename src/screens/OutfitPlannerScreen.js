@@ -43,6 +43,10 @@ import {
   getWeatherCodeDisplay,
   resolveCalendarDayWeather,
 } from '../utils/weatherCalendarHelper';
+import {
+  PLANNER_WEATHER_MODES,
+  resolvePlannerDayWeather,
+} from '../utils/weatherLocationModel';
 
 const COLORS = {
   ivory: '#F5F0E8',
@@ -89,6 +93,10 @@ export default function OutfitPlannerScreen({
   savedOutfits = [],
   userStyleProfile = null,
   personalColorProfile = null,
+  homeWeatherLocation = null,
+  homeWeatherSnapshot = null,
+  homeWeatherLoading = false,
+  homeWeatherError = '',
   weatherOutfitAlerts = [],
   onApplyWeatherAlternative,
   onKeepOriginalWeatherAlert,
@@ -98,6 +106,8 @@ export default function OutfitPlannerScreen({
   onCreateOutfit,
   onOpenOutfitStudio,
   onOpenWardrobe,
+  onOpenProfile,
+  onEnsureTripWeather,
 }) {
   const todayKey = useMemo(() => formatLocalDateKey(new Date()), []);
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
@@ -518,19 +528,44 @@ export default function OutfitPlannerScreen({
     return { plannedDays, totalLooks, countByDate };
   }, [weekDays, outfitPlanner]);
 
-  // Resolve Suitcase travel weather for the visible 7-day strip and selected date
+  // Resolve weather for the visible 7-day strip and selected date.
+  // Travel destination weather ALWAYS takes priority over home/device location.
   const weekWeatherByDate = useMemo(() => {
     const map = {};
     for (const day of weekDays) {
-      map[day.dateKey] = resolveCalendarDayWeather(day.dateKey, suitcaseTrips);
+      map[day.dateKey] = resolvePlannerDayWeather(
+        day.dateKey,
+        suitcaseTrips,
+        homeWeatherLocation,
+        homeWeatherSnapshot
+      );
     }
     return map;
-  }, [weekDays, suitcaseTrips]);
+  }, [weekDays, suitcaseTrips, homeWeatherLocation, homeWeatherSnapshot]);
 
   const selectedDayWeather = useMemo(
-    () => resolveCalendarDayWeather(selectedDateKey, suitcaseTrips),
-    [selectedDateKey, suitcaseTrips]
+    () =>
+      resolvePlannerDayWeather(
+        selectedDateKey,
+        suitcaseTrips,
+        homeWeatherLocation,
+        homeWeatherSnapshot
+      ),
+    [selectedDateKey, suitcaseTrips, homeWeatherLocation, homeWeatherSnapshot]
   );
+
+  // Automatically fetch missing/stale forecasts for visible trip destinations
+  // within the 16-day window so users don't have to open Suitcase first.
+  useEffect(() => {
+    if (typeof onEnsureTripWeather !== 'function') {
+      return;
+    }
+    const keys = weekDays.map((d) => d.dateKey);
+    if (selectedDateKey && !keys.includes(selectedDateKey)) {
+      keys.push(selectedDateKey);
+    }
+    onEnsureTripWeather(keys);
+  }, [weekDays, selectedDateKey, suitcaseTrips]);
 
   const selectedDayWeatherAlerts = useMemo(
     () =>
@@ -608,6 +643,8 @@ export default function OutfitPlannerScreen({
     const isLive = entry.mode === CALENDAR_WEATHER_MODES.DAILY_FORECAST;
     const isSeasonal = entry.mode === CALENDAR_WEATHER_MODES.SEASONAL_ESTIMATE;
     const isNeedsRefresh = entry.mode === CALENDAR_WEATHER_MODES.NEEDS_REFRESH;
+    const isNoLocation = entry.mode === PLANNER_WEATHER_MODES.NO_LOCATION;
+    const isHome = entry.source === 'home';
     const codeDisplay = isLive
       ? getWeatherCodeDisplay(entry.weatherCode)
       : null;
@@ -625,11 +662,13 @@ export default function OutfitPlannerScreen({
 
     const badgeLabel = isLive
       ? 'Live Forecast'
-      : isSeasonal
-        ? 'Seasonal Estimate'
-        : isNeedsRefresh
-          ? 'Daily Forecast Not Available'
-          : 'Unavailable';
+      : isNoLocation
+        ? 'Not Set'
+        : isSeasonal
+          ? 'Seasonal Estimate'
+          : isNeedsRefresh
+            ? 'Daily Forecast Not Available'
+            : 'Unavailable';
 
     return (
       <View
@@ -677,6 +716,25 @@ export default function OutfitPlannerScreen({
               </Text>
             ) : null}
           </View>
+        ) : isNoLocation ? (
+          <View style={{ gap: 8 }}>
+            <Text style={styles.weatherFallbackNote}>
+              Select a Weather Location in Profile to view daily forecasts for
+              non-travel dates.
+            </Text>
+            {typeof onOpenProfile === 'function' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Select Weather Location in Profile"
+                onPress={onOpenProfile}
+                style={styles.weatherStatusPill}
+              >
+                <Text style={styles.weatherStatusPillText}>
+                  Open Profile Settings
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : isSeasonal ? (
           <Text style={styles.weatherFallbackNote}>
             Live daily forecast is unavailable for this travel date — seasonal
@@ -689,7 +747,13 @@ export default function OutfitPlannerScreen({
           </Text>
         ) : (
           <Text style={styles.weatherFallbackNote}>
-            Weather details are currently unavailable for this destination.
+            {isHome && homeWeatherLoading
+              ? 'Loading daily forecast…'
+              : isHome && homeWeatherError
+                ? homeWeatherError
+                : isHome
+                  ? 'Daily forecast is unavailable for this date.'
+                  : 'Weather details are currently unavailable for this destination.'}
           </Text>
         )}
       </View>
@@ -848,7 +912,7 @@ export default function OutfitPlannerScreen({
                   >
                     {day.dayOfMonth}
                   </Text>
-                  {dayWeather ? (
+                  {dayWeather && dayWeather.source !== 'none' ? (
                     <View style={styles.dayWeatherSlot}>
                       <Text
                         numberOfLines={1}
@@ -927,7 +991,9 @@ export default function OutfitPlannerScreen({
                 <Text style={styles.dayWeatherEyebrow}>
                   {selectedDayWeather.isTransitDay
                     ? `TRANSIT DAY · ${selectedDayWeather.displayDestinationLabel}`
-                    : 'TRAVEL WEATHER'}
+                    : selectedDayWeather.source === 'travel'
+                      ? 'TRAVEL WEATHER'
+                      : 'DAILY WEATHER'}
                 </Text>
               </View>
 
