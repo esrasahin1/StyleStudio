@@ -564,6 +564,8 @@ export default function SuitcaseScreen({
         const res = onUpdateTravelLook(activeTrip.id, payload.lookId, {
           name: payload.name,
           destinationId: payload.destinationId,
+          assignedDate: payload.assignedDate,
+          timeOfDay: payload.timeOfDay,
           garmentIds: payload.garmentIds,
           occasion: payload.occasion,
           note: payload.note,
@@ -573,12 +575,19 @@ export default function SuitcaseScreen({
           setErrorBanner(res.validation.errors.join(' '));
           return;
         }
+        if (res?.scheduleSync && !res.scheduleSync.ok && res.scheduleSync.message) {
+          setStatusBanner(res.scheduleSync.message);
+          setLookModalVisible(false);
+          return;
+        }
       }
       setStatusBanner('Travel Look updated.');
     } else {
       if (typeof onCreateTravelLook === 'function') {
         const res = onCreateTravelLook(activeTrip.id, {
           destinationId: payload.destinationId,
+          assignedDate: payload.assignedDate,
+          timeOfDay: payload.timeOfDay,
           name: payload.name,
           garmentIds: payload.garmentIds,
           occasion: payload.occasion,
@@ -587,6 +596,18 @@ export default function SuitcaseScreen({
         });
         if (res?.validation && !res.validation.valid) {
           setErrorBanner(res.validation.errors.join(' '));
+          return;
+        }
+        if (res?.scheduleSync && !res.scheduleSync.ok && res.scheduleSync.message) {
+          setStatusBanner(res.scheduleSync.message);
+          setLookModalVisible(false);
+          return;
+        }
+        if (res?.scheduleSync?.status === 'added' && payload.assignedDate) {
+          setStatusBanner(
+            `Saved Travel Look and added it to Weekly Schedule (${payload.assignedDate}).`
+          );
+          setLookModalVisible(false);
           return;
         }
       }
@@ -2152,6 +2173,8 @@ export default function SuitcaseScreen({
                                 <Text style={styles.lookName}>{look.name}</Text>
                                 <Text style={styles.lookMetaLine}>
                                   {shortCity}
+                                  {look.assignedDate ? ` · ${look.assignedDate}` : ''}
+                                  {look.timeOfDay ? ` · ${look.timeOfDay}` : ''}
                                   {look.occasion ? ` · ${look.occasion}` : ''}
                                   {look.source === 'rule_based'
                                     ? ` · ${TRAVEL_LOOK_STYLIST_LABEL}`

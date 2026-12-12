@@ -22,6 +22,11 @@ import {
   getPackedWardrobeGarmentsForTrip,
   TRAVEL_LOOK_STYLIST_LABEL,
 } from '../utils/suitcaseTravelLookHelper';
+import {
+  getDestinationDateKeys,
+  TRAVEL_LOOK_TIME_OCCASION_OPTIONS,
+  TRAVEL_LOOK_TIME_OF_DAY_OPTIONS,
+} from '../utils/travelLookPlannerSync';
 import { getGarmentDisplayTitle } from '../utils/wardrobeModel';
 
 const COLORS = {
@@ -86,6 +91,8 @@ export default function SuitcaseTravelLookModal({
   const [suggestionIdx, setSuggestionIdx] = useState(0);
   const [name, setName] = useState('');
   const [destinationId, setDestinationId] = useState('');
+  const [assignedDate, setAssignedDate] = useState('');
+  const [timeOfDay, setTimeOfDay] = useState(null);
   const [occasion, setOccasion] = useState('');
   const [note, setNote] = useState('');
   const [selectedGarmentIds, setSelectedGarmentIds] = useState([]);
@@ -106,8 +113,13 @@ export default function SuitcaseTravelLookModal({
     if (mode === 'review_suggestion' && Array.isArray(suggestions) && suggestions.length > 0) {
       setSuggestionIdx(0);
       const first = suggestions[0];
+      const targetDestId = first.destinationId || initialDestinationId || destinations[0]?.destinationId || '';
+      const targetDest = destinations.find((d) => d.destinationId === targetDestId);
+      const destDates = getDestinationDateKeys(targetDest);
       setName(first.name || '');
-      setDestinationId(first.destinationId || initialDestinationId || destinations[0]?.destinationId || '');
+      setDestinationId(targetDestId);
+      setAssignedDate(destDates[0] || '');
+      setTimeOfDay(null);
       setOccasion(first.occasion || '');
       setNote(first.note || '');
       setSelectedGarmentIds(Array.isArray(first.garmentIds) ? [...first.garmentIds] : []);
@@ -116,8 +128,13 @@ export default function SuitcaseTravelLookModal({
     }
 
     if (mode === 'edit' && initialLook) {
+      const targetDestId = initialLook.destinationId || destinations[0]?.destinationId || '';
+      const targetDest = destinations.find((d) => d.destinationId === targetDestId);
+      const destDates = getDestinationDateKeys(targetDest);
       setName(initialLook.name || '');
-      setDestinationId(initialLook.destinationId || destinations[0]?.destinationId || '');
+      setDestinationId(targetDestId);
+      setAssignedDate(initialLook.assignedDate || destDates[0] || '');
+      setTimeOfDay(initialLook.timeOfDay || null);
       setOccasion(initialLook.occasion || '');
       setNote(initialLook.note || '');
       setSelectedGarmentIds(
@@ -134,12 +151,15 @@ export default function SuitcaseTravelLookModal({
       (l) => l.destinationId === fallbackDestId
     ).length;
     const targetDest = destinations.find((d) => d.destinationId === fallbackDestId);
+    const destDates = getDestinationDateKeys(targetDest);
     const defaultName = targetDest
       ? `${formatShortCity(targetDest.destinationName)} Look ${existingForDest + 1}`
       : 'Travel Look 1';
 
     setName(defaultName);
     setDestinationId(fallbackDestId);
+    setAssignedDate(destDates[0] || '');
+    setTimeOfDay(null);
     setOccasion('');
     setNote('');
     setSelectedGarmentIds([]);
@@ -155,7 +175,17 @@ export default function SuitcaseTravelLookModal({
     setSuggestionIdx(nextIdx);
     setName(next.name || '');
     setDestinationId(next.destinationId || destinationId);
-    setOccasion(next.occasion || '');
+    // Preserve any Time / Occasion the user already picked when cycling options.
+    setOccasion((prev) =>
+      prev && prev.trim()
+        ? prev
+        : typeof next.occasion === 'string' &&
+            TRAVEL_LOOK_TIME_OCCASION_OPTIONS.some(
+              (o) => o.toLowerCase() === next.occasion.trim().toLowerCase()
+            )
+          ? next.occasion.trim()
+          : ''
+    );
     setNote(next.note || '');
     setSelectedGarmentIds(Array.isArray(next.garmentIds) ? [...next.garmentIds] : []);
     setSource('rule_based');
@@ -193,9 +223,37 @@ export default function SuitcaseTravelLookModal({
     });
   };
 
+  const activeDestination = useMemo(
+    () => destinations.find((d) => d.destinationId === destinationId) || null,
+    [destinations, destinationId]
+  );
+
+  const availableDates = useMemo(
+    () => getDestinationDateKeys(activeDestination),
+    [activeDestination]
+  );
+
+  const selectedDateWeather = useMemo(() => {
+    if (!assignedDate || !activeDestination?.weatherSnapshot) {
+      return null;
+    }
+    const snap = activeDestination.weatherSnapshot;
+    if (snap.status !== 'forecast' && snap.status !== 'partial_forecast') {
+      return null;
+    }
+    const daily = snap.dailyByDate && snap.dailyByDate[assignedDate];
+    return daily && (typeof daily.tempMinC === 'number' || typeof daily.tempMaxC === 'number')
+      ? daily
+      : null;
+  }, [assignedDate, activeDestination]);
+
   const handleSave = () => {
     if (!destinationId) {
       setErrorText('Please select a destination for this look.');
+      return;
+    }
+    if (mode !== 'edit' && availableDates.length > 0 && !assignedDate) {
+      setErrorText('Please select a travel date for this look.');
       return;
     }
     if (selectedGarmentIds.length === 0) {
@@ -207,6 +265,8 @@ export default function SuitcaseTravelLookModal({
       onSave({
         lookId: mode === 'edit' && initialLook ? initialLook.lookId : null,
         destinationId,
+        assignedDate: assignedDate || null,
+        timeOfDay: timeOfDay || null,
         name: name.trim().slice(0, TRAVEL_LOOK_NAME_MAX_LENGTH),
         garmentIds: selectedGarmentIds,
         occasion: occasion.trim().slice(0, TRAVEL_LOOK_OCCASION_MAX_LENGTH) || null,
@@ -310,6 +370,10 @@ export default function SuitcaseTravelLookModal({
                     accessibilityState={{ selected: active }}
                     onPress={() => {
                       setDestinationId(dest.destinationId);
+                      const dates = getDestinationDateKeys(dest);
+                      setAssignedDate((prev) =>
+                        prev && dates.includes(prev) ? prev : dates[0] || ''
+                      );
                       setErrorText('');
                     }}
                     style={[styles.chip, active && styles.chipActive]}
@@ -324,17 +388,110 @@ export default function SuitcaseTravelLookModal({
               })}
             </View>
 
-            {/* Optional Occasion */}
-            <Text style={styles.label}>Occasion (Optional)</Text>
+            {/* Travel Date Picker (required on create) */}
+            {availableDates.length > 0 ? (
+              <>
+                <Text style={styles.label}>
+                  Travel Date{mode !== 'edit' ? ' *' : ''}
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+                >
+                  {availableDates.map((dKey) => {
+                    const active = assignedDate === dKey;
+                    return (
+                      <Pressable
+                        key={dKey}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => {
+                          setAssignedDate(dKey);
+                          setErrorText('');
+                        }}
+                        style={[styles.chip, active && styles.chipActive]}
+                      >
+                        <Text
+                          style={[styles.chipText, active && styles.chipTextActive]}
+                        >
+                          {dKey}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                {selectedDateWeather ? (
+                  <Text style={styles.suggestionBannerSub}>
+                    Live forecast ({assignedDate}):{' '}
+                    {selectedDateWeather.conditionLabel || 'Forecast'}
+                    {typeof selectedDateWeather.tempMinC === 'number' &&
+                    typeof selectedDateWeather.tempMaxC === 'number'
+                      ? ` · ${Math.round(selectedDateWeather.tempMinC)}–${Math.round(selectedDateWeather.tempMaxC)}°C`
+                      : ''}
+                    {typeof selectedDateWeather.precipitationProbMax === 'number'
+                      ? ` · ${selectedDateWeather.precipitationProbMax}% rain`
+                      : ''}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+
+            {/* Independent Optional Time of Day (Daytime / Evening) */}
+            <Text style={styles.label}>Time of Day (Optional)</Text>
+            <View style={styles.chipWrap}>
+              {TRAVEL_LOOK_TIME_OF_DAY_OPTIONS.map((opt) => {
+                const active = timeOfDay === opt;
+                return (
+                  <Pressable
+                    key={opt}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setTimeOfDay(active ? null : opt)}
+                    style={[styles.chip, active && styles.chipActive]}
+                  >
+                    <Text
+                      style={[styles.chipText, active && styles.chipTextActive]}
+                    >
+                      {opt}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Category / Occasion Selector + Optional Custom Text */}
+            <Text style={styles.label}>Occasion / Category (Optional)</Text>
+            <View style={styles.chipWrap}>
+              {TRAVEL_LOOK_TIME_OCCASION_OPTIONS.map((opt) => {
+                const active =
+                  occasion.trim().toLowerCase() === opt.toLowerCase();
+                return (
+                  <Pressable
+                    key={opt}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setOccasion(active ? '' : opt)}
+                    style={[styles.chip, active && styles.chipActive]}
+                  >
+                    <Text
+                      style={[styles.chipText, active && styles.chipTextActive]}
+                    >
+                      {opt}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
             <TextInput
               value={occasion}
               onChangeText={(t) =>
                 setOccasion(t.slice(0, TRAVEL_LOOK_OCCASION_MAX_LENGTH))
               }
               maxLength={TRAVEL_LOOK_OCCASION_MAX_LENGTH}
-              placeholder="e.g. Sightseeing, Dinner, Business"
+              placeholder="Or type a custom occasion"
               placeholderTextColor={COLORS.espressoMuted}
-              style={styles.input}
+              style={[styles.input, { marginTop: 8 }]}
             />
 
             {/* Optional Note */}

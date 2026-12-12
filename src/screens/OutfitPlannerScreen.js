@@ -159,9 +159,10 @@ export default function OutfitPlannerScreen({
         outfitPlanner,
         selectedDateKey,
         savedOutfits,
-        wardrobeItems
+        wardrobeItems,
+        suitcaseTrips
       ),
-    [outfitPlanner, selectedDateKey, savedOutfits, wardrobeItems]
+    [outfitPlanner, selectedDateKey, savedOutfits, wardrobeItems, suitcaseTrips]
   );
 
   const isDayAtLimit = plannedDay.count >= MAX_ENTRIES_PER_DATE;
@@ -923,12 +924,31 @@ export default function OutfitPlannerScreen({
                 const isEditingThisTitle = editingTitleEntryId === item.entryId;
                 const isEditingThisNote = editingNoteEntryId === item.entryId;
                 const occasionLabel = formatOccasionDisplay(
-                  item.entry.occasion || item.outfit?.occasion || ''
+                  item.isTravelLook
+                    ? item.outfit?.occasion || item.entry.occasion || ''
+                    : item.entry.occasion || item.outfit?.occasion || ''
                 );
-                const resolvedTitle =
-                  item.entry.planTitle ||
-                  item.outfit?.name ||
-                  'Removed Saved Outfit';
+                const rawPlanTitle =
+                  typeof item.entry.planTitle === 'string'
+                    ? item.entry.planTitle.trim()
+                    : '';
+                const isStaleDefaultTravelTitle =
+                  item.isTravelLook &&
+                  Boolean(item.outfit?.name) &&
+                  /^.+ Look \d+$/.test(rawPlanTitle) &&
+                  rawPlanTitle !== item.outfit.name;
+                const resolvedTitle = isStaleDefaultTravelTitle
+                  ? item.outfit.name
+                  : rawPlanTitle || item.outfit?.name || 'Removed Saved Outfit';
+                const travelTimeOfDay = item.isTravelLook
+                  ? item.outfit?.timeOfDay || item.entry.timeOfDay || null
+                  : null;
+                const displayHeading =
+                  item.isTravelLook &&
+                  (travelTimeOfDay === 'Daytime' ||
+                    travelTimeOfDay === 'Evening')
+                    ? travelTimeOfDay
+                    : resolvedTitle;
 
                 return (
                   <View key={item.entryId} style={styles.lookCard}>
@@ -984,9 +1004,18 @@ export default function OutfitPlannerScreen({
                         ) : (
                           <>
                             <Text style={styles.assignedOutfitName}>
-                              {resolvedTitle}
+                              {displayHeading}
                             </Text>
-                            {item.entry.planTitle && item.outfit ? (
+                            {item.isTravelLook ? (
+                              <Text
+                                style={styles.fromOutfitCaption}
+                                numberOfLines={1}
+                              >
+                                {travelTimeOfDay
+                                  ? `${resolvedTitle} · Linked from My Suitcase`
+                                  : 'Travel Look · Linked from My Suitcase'}
+                              </Text>
+                            ) : item.entry.planTitle && item.outfit ? (
                               <Text
                                 style={styles.fromOutfitCaption}
                                 numberOfLines={1}
@@ -1009,11 +1038,14 @@ export default function OutfitPlannerScreen({
                     {item.status === 'missing_outfit' ? (
                       <View style={styles.warningBox}>
                         <Text style={styles.warningTitle}>
-                          Planned Outfit No Longer Available
+                          {item.isTravelLook
+                            ? 'Linked Travel Look Removed'
+                            : 'Planned Outfit No Longer Available'}
                         </Text>
                         <Text style={styles.warningText}>
-                          This outfit was deleted from Outfit Studio. Choose a
-                          replacement look or remove this entry.
+                          {item.isTravelLook
+                            ? 'This Travel Look was removed from My Suitcase. Your plan title and note are preserved — choose a replacement look or remove this entry.'
+                            : 'This outfit was deleted from Outfit Studio. Choose a replacement look or remove this entry.'}
                         </Text>
                       </View>
                     ) : (

@@ -61,6 +61,12 @@ import {
   STORAGE_KEYS,
 } from '../utils/localStorage';
 import {
+  preserveLinkedTravelLookTitleOnDelete,
+  preserveLinkedTripTravelLookTitlesOnDelete,
+  syncCreatedTravelLookToPlanner,
+  syncUpdatedTravelLookToPlanner,
+} from '../utils/travelLookPlannerSync';
+import {
   addStyleDiaryEntry,
   createEmptyStyleDiaryState,
   deleteStyleDiaryEntry,
@@ -1257,8 +1263,23 @@ export default function MainTabShell({
   };
 
   const handleDeleteSuitcaseTrip = (tripId) => {
+    const deletedTrip = (suitcaseStateRef.current?.trips || []).find(
+      (t) => t.id === tripId
+    );
     const result = deleteTrip(suitcaseStateRef.current, tripId);
     if (result.deleted) {
+      if (deletedTrip) {
+        const nextPlanner = preserveLinkedTripTravelLookTitlesOnDelete(
+          outfitPlannerRef.current,
+          deletedTrip
+        );
+        if (nextPlanner !== outfitPlannerRef.current) {
+          hasSavedOutfitPlannerInSessionRef.current = true;
+          outfitPlannerRef.current = nextPlanner;
+          setOutfitPlanner(nextPlanner);
+          persistOutfitPlanner(nextPlanner);
+        }
+      }
       commitSuitcaseState(result.state);
     }
   };
@@ -1453,29 +1474,86 @@ export default function MainTabShell({
 
   const handleCreateSuitcaseTravelLook = (tripId, payload) => {
     const result = createTravelLook(suitcaseStateRef.current, tripId, payload);
-    if (result.validation.valid && result.look) {
-      commitSuitcaseState(result.state);
+    if (!result.validation.valid || !result.look) {
+      return result;
     }
-    return result;
+    commitSuitcaseState(result.state);
+    const activeTrip = result.state.trips.find((t) => t.id === tripId) || null;
+    const scheduleSync = syncCreatedTravelLookToPlanner(
+      outfitPlannerRef.current,
+      activeTrip,
+      result.look
+    );
+    if (scheduleSync.ok && scheduleSync.status === 'added' && scheduleSync.planner) {
+      hasSavedOutfitPlannerInSessionRef.current = true;
+      outfitPlannerRef.current = scheduleSync.planner;
+      setOutfitPlanner(scheduleSync.planner);
+      persistOutfitPlanner(scheduleSync.planner);
+    }
+    return { ...result, scheduleSync };
   };
 
   const handleUpdateSuitcaseTravelLook = (tripId, lookId, patch) => {
+    const prevTrip = (suitcaseStateRef.current?.trips || []).find(
+      (t) => t.id === tripId
+    );
+    const prevLook =
+      (Array.isArray(prevTrip?.travelLooks) ? prevTrip.travelLooks : []).find(
+        (l) => l && l.lookId === lookId
+      ) || null;
     const result = updateTravelLook(
       suitcaseStateRef.current,
       tripId,
       lookId,
       patch
     );
-    if (result.validation.valid && result.look) {
-      commitSuitcaseState(result.state);
+    if (!result.validation.valid || !result.look) {
+      return result;
     }
-    return result;
+    commitSuitcaseState(result.state);
+    const activeTrip = result.state.trips.find((t) => t.id === tripId) || null;
+    const scheduleSync = syncUpdatedTravelLookToPlanner(
+      outfitPlannerRef.current,
+      activeTrip,
+      result.look,
+      new Date().toISOString(),
+      prevLook
+    );
+    if (scheduleSync.planner && scheduleSync.planner !== outfitPlannerRef.current) {
+      hasSavedOutfitPlannerInSessionRef.current = true;
+      outfitPlannerRef.current = scheduleSync.planner;
+      setOutfitPlanner(scheduleSync.planner);
+      persistOutfitPlanner(scheduleSync.planner);
+    }
+    return { ...result, scheduleSync };
   };
 
   const handleDeleteSuitcaseTravelLook = (tripId, lookId) => {
+    const existingTrip = (suitcaseStateRef.current?.trips || []).find(
+      (t) => t.id === tripId
+    );
+    const deletedLook =
+      (Array.isArray(existingTrip?.travelLooks)
+        ? existingTrip.travelLooks
+        : []
+      ).find((l) => l && l.lookId === lookId) || null;
     const result = deleteTravelLook(suitcaseStateRef.current, tripId, lookId);
     if (result.deleted) {
+      if (deletedLook) {
+        const nextPlanner = preserveLinkedTravelLookTitleOnDelete(
+          outfitPlannerRef.current,
+          deletedLook
+        );
+        if (nextPlanner !== outfitPlannerRef.current) {
+          hasSavedOutfitPlannerInSessionRef.current = true;
+          outfitPlannerRef.current = nextPlanner;
+          setOutfitPlanner(nextPlanner);
+          persistOutfitPlanner(nextPlanner);
+        }
+      }
       commitSuitcaseState(result.state);
+      // Do NOT silently delete linked Planner entries or user-authored metadata;
+      // resolvePlannedDay safely surfaces them as missing Travel Looks.
     }
   };
 

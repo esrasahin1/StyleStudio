@@ -284,6 +284,19 @@ function sanitizePlannerEntry(rawEntry, fallbackDateKey = null) {
   const createdAt = normalizeIsoTimestamp(rawEntry.createdAt) || nowIso;
   const updatedAt = normalizeIsoTimestamp(rawEntry.updatedAt) || createdAt;
 
+  const travelTripId = normalizeEntryId(rawEntry.travelTripId);
+  const travelLookId = normalizeEntryId(rawEntry.travelLookId);
+  const rawTimeOfDay =
+    typeof rawEntry.timeOfDay === 'string'
+      ? rawEntry.timeOfDay.trim().toLowerCase()
+      : '';
+  const timeOfDay =
+    rawTimeOfDay === 'daytime'
+      ? 'Daytime'
+      : rawTimeOfDay === 'evening'
+        ? 'Evening'
+        : null;
+
   return {
     entryId: normalizeEntryId(rawEntry.entryId),
     dateKey: candidateDate,
@@ -292,6 +305,9 @@ function sanitizePlannerEntry(rawEntry, fallbackDateKey = null) {
     occasion: normalizeOptionalString(rawEntry.occasion, 60),
     season: normalizePlannerSeason(rawEntry.season),
     note: normalizeOptionalString(rawEntry.note, 240),
+    ...(travelTripId ? { travelTripId } : {}),
+    ...(travelLookId ? { travelLookId } : {}),
+    ...(timeOfDay ? { timeOfDay } : {}),
     createdAt,
     updatedAt,
   };
@@ -498,6 +514,9 @@ export function addOutfitToDate(
     occasion = '',
     season = null,
     note = '',
+    travelTripId = null,
+    travelLookId = null,
+    timeOfDay = null,
   } = {}
 ) {
   if (!isValidDateKey(dateKey)) {
@@ -534,6 +553,16 @@ export function addOutfitToDate(
   const entryId = buildDeterministicEntryId(cleanDateKey, usedEntryIds);
   const nextUpdatedAt = advanceTimestamp(base.updatedAt);
 
+  const cleanTripId = normalizeEntryId(travelTripId);
+  const cleanLookId = normalizeEntryId(travelLookId);
+  const cleanTimeOfDay =
+    typeof timeOfDay === 'string' &&
+    ['daytime', 'evening'].includes(timeOfDay.trim().toLowerCase())
+      ? timeOfDay.trim().toLowerCase() === 'daytime'
+        ? 'Daytime'
+        : 'Evening'
+      : null;
+
   const newEntry = {
     entryId,
     dateKey: cleanDateKey,
@@ -542,6 +571,9 @@ export function addOutfitToDate(
     occasion: normalizeOptionalString(occasion, 60),
     season: normalizePlannerSeason(season),
     note: normalizeOptionalString(note, 240),
+    ...(cleanTripId ? { travelTripId: cleanTripId } : {}),
+    ...(cleanLookId ? { travelLookId: cleanLookId } : {}),
+    ...(cleanTimeOfDay ? { timeOfDay: cleanTimeOfDay } : {}),
     createdAt: nextUpdatedAt,
     updatedAt: nextUpdatedAt,
   };
@@ -783,7 +815,74 @@ export function removeOutfitFromDate(planner, dateKey, entryId = null) {
   };
 }
 
-function resolveSingleEntry(entry, savedOutfits, wardrobeItems) {
+function resolveSingleEntry(
+  entry,
+  savedOutfits,
+  wardrobeItems,
+  suitcaseTrips = []
+) {
+  const isTravelRef =
+    Boolean(entry.travelLookId) ||
+    (typeof entry.outfitId === 'string' &&
+      entry.outfitId.startsWith('travel_look:'));
+
+  if (isTravelRef) {
+    const lookId =
+      entry.travelLookId ||
+      entry.outfitId.slice('travel_look:'.length).trim();
+    let matchedLook = null;
+    for (const trip of Array.isArray(suitcaseTrips) ? suitcaseTrips : []) {
+      if (entry.travelTripId && trip?.id !== entry.travelTripId) {
+        continue;
+      }
+      const found = (Array.isArray(trip?.travelLooks) ? trip.travelLooks : []).find(
+        (l) => l && l.lookId === lookId
+      );
+      if (found) {
+        matchedLook = found;
+        break;
+      }
+    }
+    if (!matchedLook) {
+      return {
+        entryId: entry.entryId,
+        status: 'missing_outfit',
+        entry,
+        outfit: null,
+        resolvedItems: [],
+        missingGarmentIds: [],
+        missingGarmentCount: 0,
+        isOutfitMissing: true,
+        isTravelLook: true,
+      };
+    }
+    const virtualOutfit = {
+      id: entry.outfitId,
+      name: matchedLook.name || entry.planTitle || 'Travel Look',
+      garmentIds: Array.isArray(matchedLook.garmentIds)
+        ? matchedLook.garmentIds
+        : [],
+      occasion: matchedLook.occasion || entry.occasion || '',
+      timeOfDay: matchedLook.timeOfDay || entry.timeOfDay || null,
+      notes: matchedLook.note || entry.note || '',
+    };
+    const { resolvedItems, missingIds, missingCount } = resolveOutfitGarments(
+      virtualOutfit,
+      wardrobeItems
+    );
+    return {
+      entryId: entry.entryId,
+      status: missingCount > 0 ? 'partial_garments' : 'planned',
+      entry,
+      outfit: virtualOutfit,
+      resolvedItems,
+      missingGarmentIds: missingIds,
+      missingGarmentCount: missingCount,
+      isOutfitMissing: false,
+      isTravelLook: true,
+    };
+  }
+
   const outfit = Array.isArray(savedOutfits)
     ? savedOutfits.find((item) => item && item.id === entry.outfitId) || null
     : null;
@@ -798,6 +897,7 @@ function resolveSingleEntry(entry, savedOutfits, wardrobeItems) {
       missingGarmentIds: [],
       missingGarmentCount: 0,
       isOutfitMissing: true,
+      isTravelLook: false,
     };
   }
 
@@ -815,19 +915,22 @@ function resolveSingleEntry(entry, savedOutfits, wardrobeItems) {
     missingGarmentIds: missingIds,
     missingGarmentCount: missingCount,
     isOutfitMissing: false,
+    isTravelLook: false,
   };
 }
 
 /**
- * Safely resolves all planned entries on dateKey against current savedOutfits
- * and wardrobeItems. Returns an `items` array with independent per-entry
- * statuses while preserving legacy convenience aliases for the first entry.
+ * Safely resolves all planned entries on dateKey against current savedOutfits,
+ * wardrobeItems, and optional suitcaseTrips (for linked Travel Looks).
+ * Returns an `items` array with independent per-entry statuses while preserving
+ * legacy convenience aliases for the first entry.
  */
 export function resolvePlannedDay(
   planner,
   dateKey,
   savedOutfits = [],
-  wardrobeItems = []
+  wardrobeItems = [],
+  suitcaseTrips = []
 ) {
   const cleanDateKey = isValidDateKey(dateKey) ? dateKey.trim() : null;
   if (!cleanDateKey) {
@@ -862,7 +965,7 @@ export function resolvePlannedDay(
   }
 
   const items = entries.map((entry) =>
-    resolveSingleEntry(entry, savedOutfits, wardrobeItems)
+    resolveSingleEntry(entry, savedOutfits, wardrobeItems, suitcaseTrips)
   );
   const first = items[0];
 

@@ -908,3 +908,73 @@ test('14. generateDestinationTravelLookSuggestions applies destination season an
     );
   }
 });
+
+test('15. After saving 3 Travel Looks for a destination, a 4th distinct suggestion is still generated when valid combinations remain', () => {
+  const richWardrobe = [
+    { id: 't1', title: 'White Shirt', category: 'tops', garmentType: 'Shirt', seasons: ['spring', 'autumn'] },
+    { id: 't2', title: 'Beige Knit', category: 'tops', garmentType: 'Knit Sweater', seasons: ['autumn', 'winter'] },
+    { id: 't3', title: 'Black Turtleneck', category: 'tops', garmentType: 'Turtleneck', seasons: ['autumn', 'winter'] },
+    { id: 'b1', title: 'Navy Trousers', category: 'bottoms', garmentType: 'Tailored Pants', seasons: ['spring', 'autumn', 'winter'] },
+    { id: 'b2', title: 'Camel Skirt', category: 'bottoms', garmentType: 'Midi Skirt', seasons: ['spring', 'autumn'] },
+    { id: 's1', title: 'Brown Loafers', category: 'shoes', garmentType: 'Loafers', seasons: ['spring', 'autumn'] },
+  ];
+  const trip = {
+    id: 'trip-rich',
+    tripType: 'city_break',
+    destinations: [
+      {
+        destinationId: 'd-ank',
+        destinationName: 'Ankara, Turkey',
+        arrivalDate: '2026-12-14',
+        departureDate: '2026-12-16',
+        weatherSnapshot: null,
+      },
+    ],
+    items: richWardrobe.map((g, i) => ({
+      entryId: `p-${i}`,
+      source: 'wardrobe',
+      garmentId: g.id,
+      category: g.category,
+      isPacked: true,
+    })),
+    travelLooks: [],
+  };
+
+  // First call yields 3 distinct suggestions
+  const firstBatch = lookHelper.generateDestinationTravelLookSuggestions({
+    trip,
+    destinationId: 'd-ank',
+    wardrobeItems: richWardrobe,
+    maxSuggestions: 3,
+  });
+  assert.equal(firstBatch.status, 'ok');
+  assert.equal(firstBatch.suggestions.length, 3);
+
+  // Save all 3 looks on the destination
+  const tripWithThree = {
+    ...trip,
+    travelLooks: firstBatch.suggestions.map((s, idx) => ({
+      lookId: `tlook-${idx + 1}`,
+      destinationId: 'd-ank',
+      assignedDate: '2026-12-14',
+      name: s.name,
+      garmentIds: s.garmentIds,
+      occasion: idx === 0 ? 'Daytime' : 'Evening',
+    })),
+  };
+
+  // Requesting again MUST yield a 4th distinct, non-duplicate combination
+  const nextBatch = lookHelper.generateDestinationTravelLookSuggestions({
+    trip: tripWithThree,
+    destinationId: 'd-ank',
+    wardrobeItems: richWardrobe,
+    maxSuggestions: 3,
+  });
+  assert.equal(nextBatch.status, 'ok');
+  assert.ok(nextBatch.suggestions.length >= 1);
+
+  const savedSigs = new Set(firstBatch.suggestions.map((s) => s.signature));
+  for (const s of nextBatch.suggestions) {
+    assert.equal(savedSigs.has(s.signature), false);
+  }
+});

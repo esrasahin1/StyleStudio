@@ -1676,7 +1676,7 @@ export function generateOutfitRecommendations(input = {}) {
   const maxRecommendations = Math.max(
     1,
     Math.min(
-      3,
+      10,
       typeof input.maxRecommendations === 'number' &&
         Number.isFinite(input.maxRecommendations)
         ? Math.floor(input.maxRecommendations)

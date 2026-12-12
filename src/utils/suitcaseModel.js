@@ -683,6 +683,13 @@ export function normalizeTravelLook(
   const source = TRAVEL_LOOK_SOURCE_SET.has(raw.source)
     ? raw.source
     : 'manual';
+  const assignedDate = isValidDateKey(raw.assignedDate)
+    ? raw.assignedDate.trim()
+    : null;
+  const rawTime =
+    typeof raw.timeOfDay === 'string' ? raw.timeOfDay.trim().toLowerCase() : '';
+  const timeOfDay =
+    rawTime === 'daytime' ? 'Daytime' : rawTime === 'evening' ? 'Evening' : null;
 
   return {
     lookId,
@@ -692,6 +699,8 @@ export function normalizeTravelLook(
     occasion,
     note,
     source,
+    assignedDate,
+    timeOfDay,
     createdAt: createdAt || fallbackNow,
     updatedAt: updatedAt || fallbackNow,
   };
@@ -2079,6 +2088,10 @@ export function createTravelLook(
       occasion: payload?.occasion ?? null,
       note: payload?.note ?? null,
       source: payload?.source === 'rule_based' ? 'rule_based' : 'manual',
+      assignedDate: isValidDateKey(payload?.assignedDate)
+        ? payload.assignedDate.trim()
+        : null,
+      timeOfDay: payload?.timeOfDay ?? null,
       createdAt: safeNow,
       updatedAt: safeNow,
     },
@@ -2182,6 +2195,21 @@ export function updateTravelLook(
     patch.note !== undefined
       ? normalizeNullableString(patch.note, TRAVEL_LOOK_NOTE_MAX_LENGTH)
       : existingLook.note;
+  const nextAssignedDate =
+    patch.assignedDate !== undefined
+      ? isValidDateKey(patch.assignedDate)
+        ? patch.assignedDate.trim()
+        : null
+      : existingLook.assignedDate || null;
+  const nextTimeOfDay =
+    patch.timeOfDay !== undefined
+      ? typeof patch.timeOfDay === 'string' &&
+        ['daytime', 'evening'].includes(patch.timeOfDay.trim().toLowerCase())
+        ? patch.timeOfDay.trim().toLowerCase() === 'daytime'
+          ? 'Daytime'
+          : 'Evening'
+        : null
+      : existingLook.timeOfDay || null;
   const nextSource =
     patch.source !== undefined && TRAVEL_LOOK_SOURCE_SET.has(patch.source)
       ? patch.source
@@ -2194,6 +2222,8 @@ export function updateTravelLook(
     garmentIds: nextGarmentIds,
     occasion: nextOccasion,
     note: nextNote,
+    assignedDate: nextAssignedDate,
+    timeOfDay: nextTimeOfDay,
     source: nextSource,
     updatedAt: safeNow,
   };
