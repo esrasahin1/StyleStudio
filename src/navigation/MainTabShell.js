@@ -17,6 +17,7 @@ import ColorStudioDetailScreen from '../screens/ColorStudioDetailScreen';
 import DiscoverScreen from '../screens/DiscoverScreen';
 import ExploreStylesScreen from '../screens/ExploreStylesScreen';
 import MyWardrobeScreen from '../screens/MyWardrobeScreen';
+import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';
 import OutfitPlannerScreen from '../screens/OutfitPlannerScreen';
 import OutfitStudioScreen from '../screens/OutfitStudioScreen';
 import PersonalColorAnalysisScreen from '../screens/PersonalColorAnalysisScreen';
@@ -32,13 +33,24 @@ import {
   executeSafeWardrobeDeletion,
 } from '../services/imageProcessing/localMediaStore';
 import {
+  configureLocalNotificationHandler,
+  getLocalNotificationPermissionStatus,
+  scheduleWeatherAlertLocalNotification,
+  setForegroundNotificationsAllowed,
+  syncLocalNotifications,
+} from '../services/localNotificationService';
+import { buildDesiredLocalNotifications } from '../utils/localNotificationPlanner';
+import {
   createAvatarProfile,
   updateAvatarProfile,
 } from '../utils/avatarProfileModel';
 import {
   loadAvatarProfile,
   loadJson,
+  loadNotificationHistory,
+  loadNotificationPreferences,
   loadOutfitPlanner,
+  loadPendingWeatherAdvisories,
   loadSavedOutfits,
   loadStyleDiaryEntries,
   loadSuitcaseTrips,
@@ -52,7 +64,10 @@ import {
   sanitizeWardrobeItems,
   saveAvatarProfile,
   saveJson,
+  saveNotificationHistory,
+  saveNotificationPreferences,
   saveOutfitPlanner,
+  savePendingWeatherAdvisories,
   saveSavedOutfits,
   saveStyleDiaryEntries,
   saveSuitcaseTrips,
@@ -66,6 +81,17 @@ import {
   syncCreatedTravelLookToPlanner,
   syncUpdatedTravelLookToPlanner,
 } from '../utils/travelLookPlannerSync';
+import { createEmptyNotificationHistory } from '../utils/notificationHistoryModel';
+import { createDefaultNotificationPreferences } from '../utils/notificationPreferencesModel';
+import {
+  clearPendingAdvisoriesForEntry,
+  enqueueSerialTask,
+  evaluateWeatherAlertsForPlannedOutfits,
+  executeSerializedWeatherAlternativeApply,
+  keepOriginalPlannedOutfit,
+  mergePendingAdvisories,
+  validateRestoredWeatherAdvisories,
+} from '../utils/weatherOutfitAdvisor';
 import {
   addStyleDiaryEntry,
   createEmptyStyleDiaryState,
@@ -243,6 +269,23 @@ export default function MainTabShell({
   const [styleDiaryState, setStyleDiaryState] = useState(() =>
     createEmptyStyleDiaryState()
   );
+  const [pendingWeatherOutfitAlerts, setPendingWeatherOutfitAlertsState] = useState(
+    []
+  );
+  const [notificationPreferences, setNotificationPreferences] = useState(() =>
+    createDefaultNotificationPreferences()
+  );
+  const [notificationPermission, setNotificationPermission] = useState({
+    status: 'undetermined',
+    granted: false,
+    canAskAgain: true,
+  });
+  const [notificationsReadyToSync, setNotificationsReadyToSync] = useState(false);
+  const notificationPreferencesRef = useRef(notificationPreferences);
+  const notificationPermissionRef = useRef(notificationPermission);
+  const hasSavedNotificationPreferencesInSessionRef = useRef(false);
+  const notificationPreferencesWriteQueueRef = useRef(Promise.resolve());
+  const notificationSyncQueueRef = useRef(Promise.resolve());
   const savedRecolorExperimentsRef = useRef([]);
   const wardrobeItemsRef = useRef([]);
   const savedOutfitsRef = useRef([]);
@@ -251,6 +294,11 @@ export default function MainTabShell({
   const outfitPlannerRef = useRef(outfitPlanner);
   const suitcaseStateRef = useRef(suitcaseState);
   const styleDiaryStateRef = useRef(styleDiaryState);
+  const notificationHistoryRef = useRef(createEmptyNotificationHistory());
+  const hasSavedNotificationHistoryInSessionRef = useRef(false);
+  const notificationHistoryWriteQueueRef = useRef(Promise.resolve());
+  const pendingAdvisoriesRef = useRef([]);
+  const pendingAdvisoriesWriteQueueRef = useRef(Promise.resolve());
   const hasHydratedWardrobeRef = useRef(false);
   const hasHydratedOutfitsRef = useRef(false);
   const hasHydratedStyleDiaryRef = useRef(false);
@@ -783,20 +831,136 @@ export default function MainTabShell({
       styleDiaryWriteQueueRef.current = mergeTask.catch(() => undefined);
     }
 
+    async function hydrateNotificationHistory() {
+      const restoredHistory = await loadNotificationHistory();
+      if (!isMounted || hasSavedNotificationHistoryInSessionRef.current) {
+        return;
+      }
+      if (restoredHistory) {
+        notificationHistoryRef.current = restoredHistory;
+      }
+    }
+
+    async function hydrateNotificationPreferences() {
+      const restoredPrefs = await loadNotificationPreferences();
+      if (!isMounted || hasSavedNotificationPreferencesInSessionRef.current) {
+        return;
+      }
+      if (restoredPrefs) {
+        notificationPreferencesRef.current = restoredPrefs;
+        setNotificationPreferences(restoredPrefs);
+      }
+    }
+
+    async function hydratePendingWeatherAdvisories() {
+      let stored = null;
+      try {
+        stored = await loadPendingWeatherAdvisories();
+      } catch {
+        stored = null;
+      }
+      if (!isMounted || !stored) {
+        return;
+      }
+      // Runs only after Planner, Suitcase, history, outfits and wardrobe have
+      // hydrated (see Promise.allSettled below); validates against live refs.
+      const { valid } = validateRestoredWeatherAdvisories({
+        advisories: stored.advisories,
+        outfitPlanner: outfitPlannerRef.current,
+        trips: suitcaseStateRef.current?.trips || [],
+        notificationHistory: notificationHistoryRef.current,
+        wardrobeItems: hasHydratedWardrobeRef.current
+          ? wardrobeItemsRef.current
+          : null,
+      });
+      // In-session advisories (newer) win over restored ones; handled events
+      // are already excluded because their decisions are in notification history.
+      updatePendingAdvisories((current) =>
+        mergePendingAdvisories(valid, current)
+      );
+    }
+
     hydrateSavedColorMatches();
     hydratePersonalColorProfile();
     hydrateRecolorExperiments();
-    hydrateWardrobeItems();
-    hydrateSavedOutfits();
+    const hydrationTasks = [
+      hydrateWardrobeItems(),
+      hydrateSavedOutfits(),
+      hydrateOutfitPlanner(),
+      hydrateSuitcaseTrips(),
+      hydrateNotificationHistory(),
+    ];
     hydrateAvatarProfile();
     hydrateUserStyleProfile();
-    hydrateOutfitPlanner();
-    hydrateSuitcaseTrips();
     hydrateStyleDiaryEntries();
+    configureLocalNotificationHandler();
+    const prefTask = hydrateNotificationPreferences();
+    const permTask = getLocalNotificationPermissionStatus().then((perm) => {
+      if (!isMounted) return;
+      notificationPermissionRef.current = perm;
+      setNotificationPermission(perm);
+    });
+    Promise.allSettled([...hydrationTasks, prefTask, permTask]).then(() => {
+      hydratePendingWeatherAdvisories();
+      if (isMounted) {
+        setNotificationsReadyToSync(true);
+      }
+    });
     return () => {
       isMounted = false;
     };
   }, []);
+
+  // Keep foreground notification display consistent with user preferences & OS permission.
+  useEffect(() => {
+    setForegroundNotificationsAllowed(
+      Boolean(notificationPreferences?.enabled && notificationPermission?.granted)
+    );
+  }, [notificationPreferences?.enabled, notificationPermission?.granted]);
+
+  // Reconcile local OS scheduled notifications whenever preferences, plans, trips, or permission change.
+  useEffect(() => {
+    if (!notificationsReadyToSync) {
+      return;
+    }
+    enqueueSerialTask(notificationSyncQueueRef, async () => {
+      const prefs = notificationPreferencesRef.current;
+      const permGranted = Boolean(notificationPermissionRef.current?.granted);
+      const desiredItems = buildDesiredLocalNotifications({
+        preferences: prefs,
+        outfitPlanner: outfitPlannerRef.current,
+        suitcaseState: suitcaseStateRef.current,
+        history: notificationHistoryRef.current,
+        osPermissionGranted: permGranted,
+        now: new Date(),
+      });
+      // Reconcile weather_alerts only when they should be cancelled (master off,
+      // weather_alerts disabled, or OS permission revoked); otherwise leave
+      // active weather notifications intact.
+      const keepActiveWeather =
+        permGranted &&
+        Boolean(prefs?.enabled) &&
+        Boolean(prefs?.categories?.weather_alerts);
+      const includeCategories = keepActiveWeather
+        ? ['outfit_reminders', 'travel_packing_reminders', 'style_recommendations']
+        : null;
+      const res = await syncLocalNotifications({
+        desiredItems,
+        history: notificationHistoryRef.current,
+        includeCategories,
+        nowIso: new Date().toISOString(),
+      });
+      if (res.changed && res.history) {
+        persistNotificationHistory(res.history);
+      }
+    }).catch(() => undefined);
+  }, [
+    notificationsReadyToSync,
+    notificationPreferences,
+    notificationPermission.granted,
+    outfitPlanner,
+    suitcaseState,
+  ]);
 
   const topInset =
     Platform.OS === 'android'
@@ -842,6 +1006,10 @@ export default function MainTabShell({
           return true;
         }
         if (profileRoute.screen === 'styleDiaryAlbum') {
+          setProfileRoute({ screen: 'profile' });
+          return true;
+        }
+        if (profileRoute.screen === 'notificationSettings') {
           setProfileRoute({ screen: 'profile' });
           return true;
         }
@@ -1239,7 +1407,123 @@ export default function MainTabShell({
     outfitPlannerRef.current = nextPlanner;
     setOutfitPlanner(nextPlanner);
     persistOutfitPlanner(nextPlanner);
+    updatePendingAdvisories((prev) =>
+      clearPendingAdvisoriesForEntry(prev, dateKey, entryId)
+    );
     return nextPlanner;
+  };
+
+  // Single entry point for every pending-advisory change. The ref is updated
+  // synchronously (so later updaters always build on the newest list) and the
+  // write is serialized; the queued task saves the LATEST ref value at run
+  // time, so an older write can never overwrite a newer user decision.
+  const updatePendingAdvisories = (updater) => {
+    const next = updater(pendingAdvisoriesRef.current);
+    pendingAdvisoriesRef.current = next;
+    setPendingWeatherOutfitAlertsState(next);
+    enqueueSerialTask(pendingAdvisoriesWriteQueueRef, () =>
+      savePendingWeatherAdvisories(pendingAdvisoriesRef.current)
+    ).catch(() => false);
+  };
+
+  const handleSaveNotificationPreferences = (nextPreferences) => {
+    return enqueueSerialTask(notificationPreferencesWriteQueueRef, async () => {
+      const ok = await saveNotificationPreferences(nextPreferences).catch(
+        () => false
+      );
+      if (ok) {
+        hasSavedNotificationPreferencesInSessionRef.current = true;
+        notificationPreferencesRef.current = nextPreferences;
+        setNotificationPreferences(nextPreferences);
+      }
+      return ok;
+    }).catch(() => false);
+  };
+
+  const persistNotificationHistory = (nextHistory) => {
+    hasSavedNotificationHistoryInSessionRef.current = true;
+    notificationHistoryRef.current = nextHistory;
+    notificationHistoryWriteQueueRef.current =
+      notificationHistoryWriteQueueRef.current
+        .catch(() => undefined)
+        .then(() => saveNotificationHistory(nextHistory))
+        .catch(() => false);
+  };
+
+  // Explicit user confirmation ONLY ("Apply Alternative"):
+  // Persists the updated Outfit Planner entry before committing state;
+  // if persistence fails, preserves the original planned outfit intact.
+  const handleApplyWeatherAlternative = (alert) => {
+    // The ENTIRE operation runs inside the serialized Planner write queue so the
+    // latest Planner/outfit/history refs are read only after earlier queued
+    // Planner writes have settled. A rejected earlier task never blocks this one.
+    return enqueueSerialTask(outfitPlannerWriteQueueRef, () =>
+      executeSerializedWeatherAlternativeApply({
+        alert,
+        getLatestPlanner: () => outfitPlannerRef.current,
+        getLatestSavedOutfits: () => savedOutfitsRef.current,
+        getLatestNotificationHistory: () => notificationHistoryRef.current,
+        // Outfit writes respect outfitsWriteQueueRef. Refuse to write the list
+        // before hydration so in-memory-only data can never clobber storage.
+        saveOutfits: (outfits) => {
+          if (!hasHydratedOutfitsRef.current) {
+            return Promise.resolve(false);
+          }
+          return enqueueSerialTask(outfitsWriteQueueRef, () =>
+            saveSavedOutfits(outfits)
+          ).catch(() => false);
+        },
+        savePlanner: (planner) =>
+          Promise.resolve(saveOutfitPlanner(planner)).catch(() => false),
+        commitOutfits: (_nextOutfits, created) => {
+          const merged = [
+            created,
+            ...savedOutfitsRef.current.filter((o) => o.id !== created.id),
+          ];
+          savedOutfitsRef.current = merged;
+          setSavedOutfits(merged);
+          // Re-persist the merged list so any concurrent outfit change is kept.
+          persistSavedOutfits(merged);
+        },
+        commitPlanner: (planner) => {
+          hasSavedOutfitPlannerInSessionRef.current = true;
+          outfitPlannerRef.current = planner;
+          setOutfitPlanner(planner);
+        },
+        commitNotificationHistory: (history) => {
+          persistNotificationHistory(history);
+        },
+        clearAdvisoriesForTarget: (dateKey, entryId) => {
+          updatePendingAdvisories((prev) =>
+            clearPendingAdvisoriesForEntry(prev, dateKey, entryId)
+          );
+        },
+        nowIso: new Date().toISOString(),
+      })
+    ).catch(() => ({
+      ok: false,
+      error: 'Could not apply the alternative outfit. Your original plan is unchanged.',
+    }));
+  };
+
+  // Explicit user decision ("Keep Original"):
+  // Leaves Outfit Planner completely untouched and suppresses repeat alerts
+  // for this exact weather event.
+  const handleKeepOriginalWeatherAlert = (alert) => {
+    if (!alert) {
+      return;
+    }
+    const result = keepOriginalPlannedOutfit({
+      alert,
+      notificationHistory: notificationHistoryRef.current,
+      nowIso: new Date().toISOString(),
+    });
+    if (result.ok && result.history) {
+      persistNotificationHistory(result.history);
+    }
+    updatePendingAdvisories((prev) =>
+      prev.filter((item) => item.dedupeKey !== alert.dedupeKey)
+    );
   };
 
   // -------------------------------------------------------------------------
@@ -1352,12 +1636,15 @@ export default function MainTabShell({
     const current = suitcaseStateRef.current;
     const nowIso = new Date().toISOString();
     let changed = false;
+    let previousTripDestinations = [];
+    let updatedTripRef = null;
 
     const nextTrips = (current?.trips || []).map((trip) => {
       if (trip.id !== tripId) {
         return trip;
       }
       changed = true;
+      previousTripDestinations = trip.destinations || [];
       const updatedDests = trip.destinations.map((dest) => {
         if (!snapshotByDestId.has(dest.destinationId)) {
           return dest;
@@ -1367,12 +1654,13 @@ export default function MainTabShell({
           weatherSnapshot: snapshotByDestId.get(dest.destinationId),
         };
       });
-      return {
+      updatedTripRef = {
         ...trip,
         destinations: updatedDests,
         items: trip.items,
         updatedAt: nowIso,
       };
+      return updatedTripRef;
     });
 
     if (changed) {
@@ -1381,6 +1669,62 @@ export default function MainTabShell({
         trips: nextTrips,
         updatedAt: nowIso,
       });
+
+      // Stage 2: Detect meaningful weather changes affecting planned outfits
+      // (read-only advisory — never modifies Outfit Planner automatically).
+      if (updatedTripRef) {
+        const newAlerts = evaluateWeatherAlertsForPlannedOutfits({
+          previousDestinations: previousTripDestinations,
+          nextDestinations: updatedTripRef.destinations,
+          trip: updatedTripRef,
+          outfitPlanner: outfitPlannerRef.current,
+          savedOutfits: savedOutfitsRef.current,
+          wardrobeItems: wardrobeItemsRef.current,
+          userStyleProfile: userStyleProfileRef.current,
+          personalColorProfile,
+          notificationHistory: notificationHistoryRef.current,
+        });
+        // Re-validate existing pending advisories against the refreshed forecast
+        // (drops superseded ones), then merge newly detected advisories.
+        updatePendingAdvisories((prev) =>
+          mergePendingAdvisories(
+            validateRestoredWeatherAdvisories({
+              advisories: prev,
+              outfitPlanner: outfitPlannerRef.current,
+              trips: nextTrips,
+              notificationHistory: notificationHistoryRef.current,
+            }).valid,
+            newAlerts
+          )
+        );
+
+        // Stage 4: Deliver local phone notifications for genuinely new live
+        // weather advisories detected while the app is active (never modifies plans).
+        if (newAlerts.length > 0 && notificationPermissionRef.current?.granted) {
+          enqueueSerialTask(notificationSyncQueueRef, async () => {
+            let currentHistory = notificationHistoryRef.current;
+            let didUpdate = false;
+            for (const alert of newAlerts) {
+              const res = await scheduleWeatherAlertLocalNotification({
+                alert,
+                preferences: notificationPreferencesRef.current,
+                history: currentHistory,
+                osPermissionGranted: Boolean(
+                  notificationPermissionRef.current?.granted
+                ),
+                now: new Date(),
+              });
+              if (res.scheduled && res.history) {
+                currentHistory = res.history;
+                didUpdate = true;
+              }
+            }
+            if (didUpdate) {
+              persistNotificationHistory(currentHistory);
+            }
+          }).catch(() => undefined);
+        }
+      }
     }
   };
 
@@ -1732,14 +2076,32 @@ export default function MainTabShell({
       );
     }
 
+    if (profileRoute.screen === 'notificationSettings') {
+      return (
+        <NotificationSettingsScreen
+          notificationPreferences={notificationPreferences}
+          onSaveNotificationPreferences={handleSaveNotificationPreferences}
+          onPermissionChange={(nextPerm) => {
+            notificationPermissionRef.current = nextPerm;
+            setNotificationPermission(nextPerm);
+          }}
+          onBack={() => setProfileRoute({ screen: 'profile' })}
+        />
+      );
+    }
+
     return (
       <ProfileScreen
         isGuest={isGuest}
         userStyleProfile={userStyleProfile}
         personalColorProfile={personalColorProfile}
         styleDiaryEntries={styleDiaryState.entries}
+        notificationPreferences={notificationPreferences}
         onOpenStyleDiaryAlbum={() =>
           setProfileRoute({ screen: 'styleDiaryAlbum' })
+        }
+        onOpenNotificationSettings={() =>
+          setProfileRoute({ screen: 'notificationSettings' })
         }
         onSaveUserStyleProfile={handleSaveUserStyleProfile}
         onNavigateToCreateAccount={onNavigateToCreateAccount}
@@ -1889,6 +2251,9 @@ export default function MainTabShell({
                 savedOutfits={savedOutfits}
                 userStyleProfile={userStyleProfile}
                 personalColorProfile={personalColorProfile}
+                weatherOutfitAlerts={pendingWeatherOutfitAlerts}
+                onApplyWeatherAlternative={handleApplyWeatherAlternative}
+                onKeepOriginalWeatherAlert={handleKeepOriginalWeatherAlert}
                 onAssignPlannedOutfit={handleAssignPlannedOutfit}
                 onUpdatePlannedOutfit={handleUpdatePlannedOutfit}
                 onRemovePlannedOutfit={handleRemovePlannedOutfit}

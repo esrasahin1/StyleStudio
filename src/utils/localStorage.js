@@ -1,6 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { validateAndNormalizeAvatarProfile } from './avatarProfileModel';
+import {
+  createEmptyNotificationHistory,
+  validateAndNormalizeNotificationHistory,
+} from './notificationHistoryModel';
+import {
+  createDefaultNotificationPreferences,
+  validateAndNormalizeNotificationPreferences,
+} from './notificationPreferencesModel';
 import { validateAndNormalizeOutfit } from './outfitModel';
+import {
+  createEmptyPendingWeatherAdvisoryState,
+  sanitizePendingWeatherAdvisoryState,
+} from './pendingWeatherAdvisoryModel';
 import { validateAndNormalizeOutfitPlanner } from './outfitPlannerModel';
 import { validateAndNormalizeStyleDiaryState } from './styleDiaryModel';
 import { validateAndNormalizeSuitcaseState } from './suitcaseModel';
@@ -18,6 +30,9 @@ export const STORAGE_KEYS = {
   OUTFIT_PLANNER: '@stylestudio/outfitPlanner',
   SUITCASE_TRIPS: '@stylestudio/suitcaseTrips',
   STYLE_DIARY_ENTRIES: '@stylestudio/styleDiaryEntries',
+  NOTIFICATION_PREFERENCES: '@stylestudio/notificationPreferences',
+  NOTIFICATION_HISTORY: '@stylestudio/notificationHistory',
+  PENDING_WEATHER_ADVISORIES: '@stylestudio/pendingWeatherAdvisories',
 };
 
 /**
@@ -545,4 +560,104 @@ export async function saveStyleDiaryEntries(diaryState, storage = AsyncStorage) 
     return false;
   }
   return saveJson(STORAGE_KEYS.STYLE_DIARY_ENTRIES, clean, storage);
+}
+
+/**
+ * Validates and sanitizes persisted Notification Preferences.
+ * Never persists secrets, API keys, or implied OS permission grants.
+ */
+export function sanitizeNotificationPreferences(raw) {
+  const result = validateAndNormalizeNotificationPreferences(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.preferences : null;
+}
+
+export async function loadNotificationPreferences(storage = AsyncStorage) {
+  const stored = await loadJson(
+    STORAGE_KEYS.NOTIFICATION_PREFERENCES,
+    null,
+    storage
+  );
+  return (
+    sanitizeNotificationPreferences(stored) ||
+    createDefaultNotificationPreferences()
+  );
+}
+
+export async function saveNotificationPreferences(
+  preferences,
+  storage = AsyncStorage
+) {
+  const clean = sanitizeNotificationPreferences(preferences);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.NOTIFICATION_PREFERENCES, clean, storage);
+}
+
+/**
+ * Validates and sanitizes persisted Notification History & Deduplication Ledger.
+ * Stores only lightweight JSON records — never image binaries, URIs, or secrets.
+ */
+export function sanitizeNotificationHistory(raw) {
+  const result = validateAndNormalizeNotificationHistory(raw, {
+    defaultTimestamp: false,
+  });
+  return result.valid ? result.history : null;
+}
+
+export async function loadNotificationHistory(storage = AsyncStorage) {
+  const stored = await loadJson(
+    STORAGE_KEYS.NOTIFICATION_HISTORY,
+    null,
+    storage
+  );
+  return (
+    sanitizeNotificationHistory(stored) || createEmptyNotificationHistory()
+  );
+}
+
+export async function saveNotificationHistory(history, storage = AsyncStorage) {
+  const clean = sanitizeNotificationHistory(history);
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.NOTIFICATION_HISTORY, clean, storage);
+}
+
+
+/**
+ * Pending (undecided) Weather Outfit Advisories. Load never throws and never
+ * touches other storage keys; incompatible data yields an empty state.
+ */
+export function sanitizePendingWeatherAdvisories(raw) {
+  return sanitizePendingWeatherAdvisoryState(raw);
+}
+
+export async function loadPendingWeatherAdvisories(storage = AsyncStorage) {
+  const stored = await loadJson(
+    STORAGE_KEYS.PENDING_WEATHER_ADVISORIES,
+    null,
+    storage
+  );
+  return (
+    sanitizePendingWeatherAdvisoryState(stored) ||
+    createEmptyPendingWeatherAdvisoryState()
+  );
+}
+
+export async function savePendingWeatherAdvisories(
+  advisories,
+  storage = AsyncStorage
+) {
+  const clean = sanitizePendingWeatherAdvisoryState({
+    schemaVersion: 1,
+    advisories: Array.isArray(advisories) ? advisories : [],
+    updatedAt: new Date().toISOString(),
+  });
+  if (!clean) {
+    return false;
+  }
+  return saveJson(STORAGE_KEYS.PENDING_WEATHER_ADVISORIES, clean, storage);
 }

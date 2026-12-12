@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Platform,
@@ -89,6 +89,9 @@ export default function OutfitPlannerScreen({
   savedOutfits = [],
   userStyleProfile = null,
   personalColorProfile = null,
+  weatherOutfitAlerts = [],
+  onApplyWeatherAlternative,
+  onKeepOriginalWeatherAlert,
   onAssignPlannedOutfit,
   onUpdatePlannedOutfit,
   onRemovePlannedOutfit,
@@ -115,6 +118,16 @@ export default function OutfitPlannerScreen({
 
   const [editingNoteEntryId, setEditingNoteEntryId] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
+
+  const [applyingAlertKey, setApplyingAlertKey] = useState(null);
+  const [alertErrorByKey, setAlertErrorByKey] = useState({});
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Local Rule-Based Stylist suggestion state
   const [suggestOccasion, setSuggestOccasion] = useState(
@@ -519,6 +532,75 @@ export default function OutfitPlannerScreen({
     [selectedDateKey, suitcaseTrips]
   );
 
+  const selectedDayWeatherAlerts = useMemo(
+    () =>
+      (Array.isArray(weatherOutfitAlerts) ? weatherOutfitAlerts : []).filter(
+        (alert) => alert && alert.dateKey === selectedDateKey
+      ),
+    [weatherOutfitAlerts, selectedDateKey]
+  );
+
+  const otherDateWeatherAlert = useMemo(
+    () =>
+      (Array.isArray(weatherOutfitAlerts) ? weatherOutfitAlerts : []).find(
+        (alert) => alert && alert.dateKey && alert.dateKey !== selectedDateKey
+      ) || null,
+    [weatherOutfitAlerts, selectedDateKey]
+  );
+
+  const handleConfirmApplyWeatherAlternative = async (alert) => {
+    if (!alert || !onApplyWeatherAlternative || applyingAlertKey) {
+      return;
+    }
+    setApplyingAlertKey(alert.dedupeKey);
+    setAlertErrorByKey((prev) => {
+      const next = { ...prev };
+      delete next[alert.dedupeKey];
+      return next;
+    });
+    try {
+      const res = await onApplyWeatherAlternative(alert);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res && res.ok) {
+        setStatusFeedback(
+          `Updated "${alert.originalOutfitName}" with the weather-ready alternative.`
+        );
+      } else {
+        setAlertErrorByKey((prev) => ({
+          ...prev,
+          [alert.dedupeKey]:
+            res?.error ||
+            'Could not apply the alternative outfit. Your original plan is unchanged.',
+        }));
+      }
+    } catch {
+      if (!isMountedRef.current) {
+        return;
+      }
+      setAlertErrorByKey((prev) => ({
+        ...prev,
+        [alert.dedupeKey]:
+          'Could not apply the alternative outfit. Your original plan is unchanged.',
+      }));
+    } finally {
+      if (isMountedRef.current) {
+        setApplyingAlertKey(null);
+      }
+    }
+  };
+
+  const handleConfirmKeepOriginalWeatherAlert = (alert) => {
+    if (!alert || applyingAlertKey === alert.dedupeKey) {
+      return;
+    }
+    if (typeof onKeepOriginalWeatherAlert === 'function') {
+      onKeepOriginalWeatherAlert(alert);
+    }
+    setStatusFeedback(`Kept your original planned outfit for this day.`);
+  };
+
   const renderDestinationWeatherBlock = (entry, roleLabel = null) => {
     if (!entry) {
       return null;
@@ -879,6 +961,152 @@ export default function OutfitPlannerScreen({
               )}
             </View>
           ) : null}
+
+          {/* Non-intrusive jump chip if another date has a pending weather advisory */}
+          {selectedDayWeatherAlerts.length === 0 && otherDateWeatherAlert ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Review weather outfit advisory for ${otherDateWeatherAlert.dateKey}`}
+              onPress={() => {
+                setSelectedDateKey(otherDateWeatherAlert.dateKey);
+                setWeekAnchorKey(otherDateWeatherAlert.dateKey);
+              }}
+              style={({ pressed }) => [
+                styles.weatherAdvisoryJumpBanner,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Text style={styles.weatherAdvisoryJumpText}>
+                Weather change detected for {otherDateWeatherAlert.destinationName} (
+                {otherDateWeatherAlert.dateKey}) — Tap to review alternative outfit
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {/* Weather-Aware Alternative Outfit Advisory (requires explicit user confirmation) */}
+          {selectedDayWeatherAlerts.map((alert) => {
+            const isApplying = applyingAlertKey === alert.dedupeKey;
+            const alertError = alertErrorByKey[alert.dedupeKey] || '';
+            const alt = alert.alternative || null;
+            return (
+              <View
+                key={alert.dedupeKey}
+                style={styles.weatherAdvisoryCard}
+              >
+                <View style={styles.weatherAdvisoryHeader}>
+                  <Text style={styles.weatherAdvisoryEyebrow}>
+                    WEATHER OUTFIT ADVISORY
+                  </Text>
+                  <View style={styles.weatherStatusPill}>
+                    <Text style={styles.weatherStatusPillText}>Live Forecast</Text>
+                  </View>
+                </View>
+
+                <Text style={styles.weatherAdvisoryTitle}>
+                  Forecast shifted for {alert.destinationName}
+                </Text>
+                <Text style={styles.weatherAdvisoryBody}>
+                  {alert.changeSummary}
+                </Text>
+
+                {Array.isArray(alert.originalSuitabilityReasons) &&
+                alert.originalSuitabilityReasons.length > 0 ? (
+                  <View style={styles.weatherAdvisoryReasonBox}>
+                    <Text style={styles.weatherAdvisorySubhead}>
+                      WHY &ldquo;{alert.originalOutfitName}&rdquo; MAY NEED AN UPDATE
+                    </Text>
+                    {alert.originalSuitabilityReasons.map((reason, idx) => (
+                      <Text key={idx} style={styles.weatherAdvisoryReasonText}>
+                        • {reason}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
+                {alt && alt.available ? (
+                  <View style={styles.weatherAdvisoryAltBox}>
+                    <Text style={styles.weatherAdvisorySubhead}>
+                      SUGGESTED ALTERNATIVE
+                      {alt.packedOnly ? ' · PACKED ITEMS ONLY' : ''}
+                    </Text>
+                    <Text style={styles.weatherAdvisoryAltName}>
+                      {alt.suggestedName}
+                    </Text>
+                    <Text style={styles.weatherAdvisoryBody}>{alt.reason}</Text>
+                    <View style={styles.weatherAdvisoryGarmentList}>
+                      {(alt.garments || []).map((g) => (
+                        <View
+                          key={g.id}
+                          style={styles.weatherAdvisoryGarmentChip}
+                        >
+                          <Text
+                            style={styles.weatherAdvisoryGarmentText}
+                            numberOfLines={1}
+                          >
+                            {g.title}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ) : (
+                  <View style={styles.weatherAdvisoryAltBox}>
+                    <Text style={styles.weatherAdvisorySubhead}>
+                      ALTERNATIVE OUTFIT
+                    </Text>
+                    <Text style={styles.weatherAdvisoryBody}>
+                      {alt?.reason ||
+                        'No suitable weather-ready alternative outfit is currently available.'}
+                    </Text>
+                  </View>
+                )}
+
+                <Text style={styles.weatherAdvisoryGuarantee}>
+                  Your planned outfit will not change unless you confirm below.
+                </Text>
+
+                {alertError ? (
+                  <Text style={styles.weatherAdvisoryError}>{alertError}</Text>
+                ) : null}
+
+                <View style={styles.weatherAdvisoryActions}>
+                  {alt && alt.available ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Apply Alternative"
+                      disabled={isApplying}
+                      onPress={() =>
+                        handleConfirmApplyWeatherAlternative(alert)
+                      }
+                      style={({ pressed }) => [
+                        styles.weatherAdvisoryApplyBtn,
+                        (pressed || isApplying) && { opacity: 0.8 },
+                      ]}
+                    >
+                      <Text style={styles.weatherAdvisoryApplyText}>
+                        {isApplying ? 'Applying…' : 'Apply Alternative'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Keep Original"
+                    disabled={isApplying}
+                    onPress={() => handleConfirmKeepOriginalWeatherAlert(alert)}
+                    style={({ pressed }) => [
+                      styles.weatherAdvisoryKeepBtn,
+                      pressed && { backgroundColor: COLORS.pressedTint },
+                    ]}
+                  >
+                    <Text style={styles.weatherAdvisoryKeepText}>
+                      Keep Original
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })}
 
           {plannedDay.count === 0 ? (
             <View style={styles.emptyDayBox}>
@@ -2752,5 +2980,149 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.espressoMuted,
     lineHeight: 17,
+  },
+  weatherAdvisoryJumpBanner: {
+    backgroundColor: COLORS.burgundyTint,
+    borderWidth: 1,
+    borderColor: 'rgba(121, 47, 61, 0.24)',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  weatherAdvisoryJumpText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.burgundy,
+    lineHeight: 18,
+  },
+  weatherAdvisoryCard: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    gap: 10,
+  },
+  weatherAdvisoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  weatherAdvisoryEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    color: COLORS.burgundy,
+  },
+  weatherAdvisoryTitle: {
+    fontFamily: SERIF_FONT,
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.charcoal,
+  },
+  weatherAdvisoryBody: {
+    fontSize: 13,
+    color: COLORS.espresso,
+    lineHeight: 19,
+  },
+  weatherAdvisoryReasonBox: {
+    backgroundColor: COLORS.ivory,
+    borderRadius: 10,
+    padding: 10,
+    gap: 4,
+  },
+  weatherAdvisoryAltBox: {
+    backgroundColor: COLORS.ivory,
+    borderWidth: 1,
+    borderColor: 'rgba(213, 197, 178, 0.7)',
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+  },
+  weatherAdvisorySubhead: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1,
+    color: COLORS.espressoMuted,
+  },
+  weatherAdvisoryReasonText: {
+    fontSize: 12.5,
+    color: COLORS.espresso,
+    lineHeight: 18,
+  },
+  weatherAdvisoryAltName: {
+    fontFamily: SERIF_FONT,
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: COLORS.charcoal,
+  },
+  weatherAdvisoryGarmentList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  weatherAdvisoryGarmentChip: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    maxWidth: '100%',
+  },
+  weatherAdvisoryGarmentText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.charcoal,
+  },
+  weatherAdvisoryGuarantee: {
+    fontSize: 11.5,
+    color: COLORS.espressoMuted,
+    fontStyle: 'italic',
+  },
+  weatherAdvisoryError: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.burgundy,
+  },
+  weatherAdvisoryActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
+  },
+  weatherAdvisoryApplyBtn: {
+    flex: 1,
+    backgroundColor: COLORS.burgundy,
+    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weatherAdvisoryApplyText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.ivory,
+  },
+  weatherAdvisoryKeepBtn: {
+    flex: 1,
+    backgroundColor: COLORS.ivory,
+    borderWidth: 1,
+    borderColor: COLORS.sand,
+    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weatherAdvisoryKeepText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.espresso,
   },
 });

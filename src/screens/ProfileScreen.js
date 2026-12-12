@@ -13,6 +13,11 @@ import { DISCOVER_STYLES } from '../data/discoverStyles';
 import { hsvToHex } from '../utils/colorHarmony';
 import { evaluatePersonalColorProfile } from '../utils/personalColor';
 import {
+  createDefaultNotificationPreferences,
+  DEFAULT_QUIET_HOURS,
+  NOTIFICATION_CATEGORY_META,
+} from '../utils/notificationPreferencesModel';
+import {
   addFavoriteColor,
   createUserStyleProfile,
   DEFAULT_USER_STYLE_PREFERENCES,
@@ -54,12 +59,42 @@ export default function ProfileScreen({
   userStyleProfile = null,
   personalColorProfile = null,
   styleDiaryEntries = [],
+  notificationPreferences = null,
   onOpenStyleDiaryAlbum,
+  onOpenNotificationSettings,
   onSaveUserStyleProfile,
   onNavigateToCreateAccount,
   onNavigateToSignIn,
   onReturnToWelcome,
 }) {
+  const activeNotificationPrefs = useMemo(
+    () => notificationPreferences || createDefaultNotificationPreferences(),
+    [notificationPreferences]
+  );
+
+  const notificationSummaryText = useMemo(() => {
+    if (!activeNotificationPrefs.enabled) {
+      return 'Paused (saved category choices preserved)';
+    }
+    const enabledCount = NOTIFICATION_CATEGORY_META.filter((cat) =>
+      Boolean(
+        activeNotificationPrefs.categories &&
+          activeNotificationPrefs.categories[cat.id]
+      )
+    ).length;
+    const freqLabel =
+      activeNotificationPrefs.frequency === 'minimal'
+        ? 'Minimal'
+        : activeNotificationPrefs.frequency === 'frequent'
+          ? 'Frequent'
+          : 'Balanced';
+    const qh = activeNotificationPrefs.quietHours || DEFAULT_QUIET_HOURS;
+    const pad = (n) => String(n).padStart(2, '0');
+    const quietLabel = qh.enabled
+      ? `Quiet ${pad(qh.startHour)}:${pad(qh.startMinute)}–${pad(qh.endHour)}:${pad(qh.endMinute)}`
+      : 'Quiet hours off';
+    return `${freqLabel} · ${enabledCount}/${NOTIFICATION_CATEGORY_META.length} active · ${quietLabel}`;
+  }, [activeNotificationPrefs]);
   const activeProfile = useMemo(
     () => createUserStyleProfile(userStyleProfile),
     [userStyleProfile]
@@ -672,6 +707,42 @@ export default function ProfileScreen({
               </Text>
             </Pressable>
           ) : null}
+        </View>
+
+        <View style={styles.divider} />
+
+        {/* Notification Settings Entry Card */}
+        <View style={styles.section}>
+          <View style={styles.diaryEntryCard}>
+            <View style={styles.diaryCardHeaderRow}>
+              <Text style={styles.diaryEyebrow}>PREFERENCES</Text>
+              <View style={styles.diaryCountBadge}>
+                <Text style={styles.diaryCountBadgeText}>
+                  {activeNotificationPrefs.enabled ? 'On' : 'Paused'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.diaryHeading}>Notification Settings</Text>
+            <Text style={styles.diarySubtitle}>{notificationSummaryText}</Text>
+            <Text style={styles.notificationNote}>
+              Saved locally as in-app preferences only. System notification
+              permission is not requested yet.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Manage Notifications"
+              onPress={onOpenNotificationSettings}
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                styles.notificationManageBtn,
+                pressed && styles.secondaryButtonPressed,
+              ]}
+            >
+              <Text style={styles.secondaryButtonText}>
+                Manage Notifications
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.divider} />
@@ -1377,5 +1448,19 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 0.5,
     color: COLORS.white,
+  },
+  notificationNote: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.espressoMuted,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  notificationManageBtn: {
+    width: '100%',
+    minHeight: 46,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
